@@ -217,6 +217,27 @@ class _SegmentMeasurementMixin:
         return self._reference.values["biacromialbreadth"] / 1000.0
 
     @property
+    def crotch_height(self) -> float:
+        """Return the standing height from the ground to the crotch, from ANSUR.
+
+        Read directly from the resolved ANSUR ``crotchheight`` measurement
+        (see :attr:`anthropometry`), converted from millimetres to metres.
+        This is a fixed anthropometric measurement and does not change with
+        the model's current posture.
+
+        Returns
+        -------
+        float
+            Crotch height, in metres.
+        """
+        return self._reference.values["crotchheight"] / 1000.0
+
+    @property
+    def crouch_height(self) -> float:
+        """Alias for :attr:`crotch_height`, preserving the originally requested name."""
+        return self.crotch_height
+
+    @property
     def left_arm_length(self) -> float:
         """Return the left upper-arm length, at the model's current posture.
 

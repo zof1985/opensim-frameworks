@@ -233,6 +233,9 @@ Anthropometric lengths and circumferences exposed by properties, markers, and
 model spatial coordinates use OpenSim SI units (metres). Right- and
 left-side measurements are independent: for example,
 `set_left_arm_length()` changes the left side without scaling the right.
+The read-only `crotch_height` property returns the ANSUR standing height from
+the ground to the crotch, in metres, independent of the current posture.
+`crouch_height` is an alias for the originally requested property name.
 
 ### Changing posture
 

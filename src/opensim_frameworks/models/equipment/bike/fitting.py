@@ -694,7 +694,7 @@ def fit_user(
             raise ValueError(f"{label} must be finite")
 
     rider = _Rider(user)
-    crotch_height = user.anthropometry.values["crotchheight"] * 1e-3
+    crotch_height = user.crotch_height
     seat_lift = np.array([0.0, bike.seat_height_mm * 1e-3 / 2, 0.0])
 
     tube_step = _choose_tube_step(bike, crotch_height + shoe)

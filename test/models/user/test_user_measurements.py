@@ -75,6 +75,19 @@ def test_chest_width_setter_updates_measurement_and_model_scale():
     assert user.getTotalMass(user.state) == pytest.approx(user.mass_kg, rel=1e-8)
 
 
+def test_crotch_height_is_exposed_in_metres_and_read_only():
+    user = make_user()
+
+    assert user.crotch_height == pytest.approx(
+        user.anthropometry.values["crotchheight"] / 1000.0
+    )
+    assert user.crouch_height == pytest.approx(user.crotch_height)
+    with pytest.raises(AttributeError):
+        user.crotch_height = 0.5
+    with pytest.raises(AttributeError):
+        user.crouch_height = 0.5
+
+
 @pytest.mark.parametrize("bad_value", [0.0, -1.0, math.inf, math.nan])
 def test_measurement_setters_reject_non_positive_or_non_finite_values(bad_value):
     user = make_user()
