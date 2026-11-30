@@ -2019,21 +2019,6 @@ class Framework(dict[str, Model]):
             else []
         )
         merged, paths = self._build_merge(name, members, couplings)
-        # Meshes live in the members' directories; keep them reachable by the viewer.
-        merged.geometry_directories = tuple(
-            dict.fromkeys(
-                [
-                    *(
-                        Path(directory)
-                        for member in members
-                        for directory in getattr(
-                            dict.__getitem__(self, member), "geometry_directories", ()
-                        )
-                    ),
-                    MESHES_DIR,
-                ]
-            )
-        )
         if return_mapping:
             return merged, paths
         return merged
@@ -2178,6 +2163,21 @@ class Framework(dict[str, Model]):
             self._apply_couplings(merged, component_paths, couplings, existing_names)
         merged.finalizeConnections()
         merged.initSystem()
+        # Keep member mesh directories available on every composite model.
+        merged.geometry_directories = tuple(
+            dict.fromkeys(
+                [
+                    *(
+                        Path(directory)
+                        for member in members
+                        for directory in getattr(
+                            dict.__getitem__(self, member), "geometry_directories", ()
+                        )
+                    ),
+                    MESHES_DIR,
+                ]
+            )
+        )
         return merged, component_paths
 
     @staticmethod

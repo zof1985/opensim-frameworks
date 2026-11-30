@@ -311,10 +311,14 @@ def test_merge_to_model_carries_member_meshes(tmp_path):
 
     member = make_single_body_model()
     member.geometry_directories = (tmp_path,)
-    merged = Framework({"first": member, "other": make_single_body_model()}).merge_to_model()
+    framework = Framework({"first": member, "other": make_single_body_model()})
+    merged = framework.merge_to_model()
+    composite = framework.composite
 
     assert tmp_path in merged.geometry_directories
     assert MESHES_DIR in merged.geometry_directories
+    assert tmp_path in composite.geometry_directories
+    assert MESHES_DIR in composite.geometry_directories
 
 
 def test_composite_is_a_fresh_snapshot_with_coordinate_path_mappings():
