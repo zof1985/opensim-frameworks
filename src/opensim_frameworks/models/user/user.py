@@ -92,6 +92,19 @@ def _remove_segment_mass(body: Any, mass: float, center: np.ndarray) -> None:
     body.setMassCenter(opensim.Vec3(*remaining_center))
 
 
+def _named_model_objects(component_set: Any) -> dict[str, Any]:
+    """Return a name-to-object mapping for an OpenSim component set.
+
+    The returned dictionary is new, but each value is the object retrieved
+    directly from the set, not a copied component.
+    """
+    objects = {}
+    for index in range(component_set.getSize()):
+        component = component_set.get(index)
+        objects[component.getName()] = component
+    return objects
+
+
 class User(
     Model,
     _MeasurementMixin,
@@ -285,6 +298,36 @@ class User(
         self._rescale_total_mass(target_mass_kg)
         self._mass_kg = target_mass_kg
         self._place_feet_on_ground()
+
+    @property
+    def markers(self) -> dict[str, Any]:
+        """Return this user's markers keyed by name.
+
+        The dictionary is a snapshot of the marker set, but its values are
+        the live OpenSim marker objects. Mutating a marker through this
+        property therefore changes the marker on this model.
+        """
+        return _named_model_objects(self.getMarkerSet())
+
+    @property
+    def joints(self) -> dict[str, Any]:
+        """Return this user's joints keyed by name.
+
+        The dictionary is a snapshot of the joint set, but its values are
+        the live OpenSim joint objects. Mutating a joint through this
+        property therefore changes the joint on this model.
+        """
+        return _named_model_objects(self.getJointSet())
+
+    @property
+    def bodies(self) -> dict[str, Any]:
+        """Return this user's bodies keyed by name.
+
+        The dictionary is a snapshot of the body set, but its values are
+        the live OpenSim body objects. Mutating a body through this
+        property therefore changes the body on this model.
+        """
+        return _named_model_objects(self.getBodySet())
 
     def get_config(self) -> dict[str, Any]:
         """Return the Python-side anthropometric configuration.

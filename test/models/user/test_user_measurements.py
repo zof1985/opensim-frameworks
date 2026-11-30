@@ -14,6 +14,43 @@ def make_user() -> User:
     return User("M", percentile=50.0)
 
 
+def test_model_object_properties_return_live_objects_keyed_by_name():
+    user = make_user()
+
+    for objects, component_set in (
+        (user.markers, user.getMarkerSet()),
+        (user.joints, user.getJointSet()),
+        (user.bodies, user.getBodySet()),
+    ):
+        expected_names = {
+            component_set.get(index).getName()
+            for index in range(component_set.getSize())
+        }
+        assert set(objects) == expected_names
+
+    marker = user.markers["RTOE"]
+    marker.set_location(opensim.Vec3(0.0, 0.123, 0.0))
+    assert user.getMarkerSet().get("RTOE").get_location().get(1) == pytest.approx(
+        0.123
+    )
+
+    body = user.bodies["torso"]
+    body.setMass(body.getMass() + 0.1)
+    assert user.getBodySet().get("torso").getMass() == pytest.approx(body.getMass())
+
+    joint = user.joints["neck_skull"]
+    coordinate = joint.upd_coordinates(0)
+    minimum = coordinate.getRangeMin()
+    coordinate.setRangeMin(minimum - 0.01)
+    assert (
+        user.getJointSet()
+        .get("neck_skull")
+        .get_coordinates(0)
+        .getRangeMin()
+        == pytest.approx(minimum - 0.01)
+    )
+
+
 def test_user_is_a_native_model_with_explicit_measurement_setters():
     user = make_user()
 

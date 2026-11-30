@@ -57,6 +57,11 @@ modify the source models. `FrameworkViewer` is the public facade for models and
 frameworks; `VTKVisualizer` manages the VTK scene, and the interactive player
 provides playback controls.
 
+`User.markers`, `User.joints`, and `User.bodies` return dictionaries keyed by
+each OpenSim object's name. The dictionaries are snapshots, but their values
+are the live objects held by the model: changing a marker, joint, or body
+through one of these dictionaries changes the corresponding object on `User`.
+
 ### Chest-press fitting and simulation
 
 Chest-press `fit_user` positions the user, initially places the right palm above the
