@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Self
@@ -63,6 +64,44 @@ class Model(opensim.Model):
         opensim.Model.__init__(self)
         object.__setattr__(self, "_osf_state", None)
         object.__setattr__(self, "_geometry_dirs", [])
+
+    def copy(self) -> Self:
+        """Return an independent copy of the model and its current state.
+
+        Python attributes are deep-copied; a live visualizer is not copied.
+        Subclasses with non-copyable resources must override this method.
+
+        Returns
+        -------
+        Model
+            A model of the same concrete type with independent native and
+            Python state.
+        """
+        result = type(self).__new__(type(self))
+        opensim.Model.__init__(result, self)
+        opensim.Model.initSystem(result)
+        object.__setattr__(result, "_osf_state", opensim.State(self.state))
+        memo = {id(self): result}
+        self._copy_python_attributes(result, memo)
+        trajectory = getattr(self, "_osf_trajectory", None)
+        if trajectory is not None:
+            copied_trajectory = opensim.StatesTrajectory()
+            for index in range(trajectory.getSize()):
+                copied_trajectory.append(opensim.State(trajectory.get(index)))
+            object.__setattr__(result, "_osf_trajectory", copied_trajectory)
+        return result
+
+    def _copy_python_attributes(self, result: Self, memo: dict[int, Any]) -> None:
+        """Copy Python attributes after cloning the native model and state."""
+        for name, value in vars(self).items():
+            if name in {"this", "_osf_state", "_osf_trajectory"}:
+                continue
+            if name == "opensim":
+                object.__setattr__(result, name, value)
+            elif name == "_visualizer":
+                object.__setattr__(result, name, None)
+            else:
+                object.__setattr__(result, name, copy.deepcopy(value, memo))
 
     def initSystem(self) -> opensim.State:
         """Initialize the native system and make its state current.

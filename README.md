@@ -57,6 +57,14 @@ modify the source models. `FrameworkViewer` is the public facade for models and
 frameworks; `VTKVisualizer` manages the VTK scene, and the interactive player
 provides playback controls.
 
+`Model.copy()` returns an independent model of the same Python type, including
+its native state and Python attributes. `Framework.copy()` independently copies
+its members, current composite state, couplings and recorded trajectories.
+`copy.copy(framework)` retains its shallow-copy behavior. Model visualizer
+windows are not copied; subclasses holding other non-copyable resources must
+override `copy()`. Copying `Bike` and frameworks containing it is not supported
+by this implementation.
+
 `User.markers`, `User.joints`, and `User.bodies` return dictionaries keyed by
 each OpenSim object's name. The dictionaries are snapshots, but their values
 are the live objects held by the model: changing a marker, joint, or body

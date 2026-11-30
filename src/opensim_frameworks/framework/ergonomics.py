@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import math
+import shutil
 import tempfile
 import warnings
 from itertools import product
@@ -15,9 +17,15 @@ from scipy.special import expit
 from scipy.spatial import ConvexHull, QhullError
 
 from ..bodies import Cylinder, Shape, add_welded_body, matrix_to_euler_xyz
+from ..models.model import Model
 from ..models.equipment import Equipment, Screen
 from ..models.user import User
-from ..utils.opensim import import_opensim, rotation_to_numpy, vec3_to_numpy
+from ..utils.opensim import (
+    get_referenced_meshes,
+    import_opensim,
+    rotation_to_numpy,
+    vec3_to_numpy,
+)
 from .framework import Framework
 
 __all__ = ["VisualErgonomicsFramework"]
@@ -1865,7 +1873,7 @@ class VisualErgonomicsFramework(Framework):
         pyramid_path = directory / "vision_cone.vtp"
         _write_polydata(pyramid_path, pyramid_points, pyramid_faces)
 
-        overlay = _OPENSIM.Model()
+        overlay = Model()
         overlay.setName("visual_ergonomics")
         cone = _MeshShape(pyramid_path, color=(0.2, 0.65, 0.95), opacity=0.18)
         add_welded_body(
@@ -1940,14 +1948,49 @@ class VisualErgonomicsFramework(Framework):
         return super().show(motion, loop=loop, fps=fps)
 
     def copy(self) -> Self:
-        """Create a shallow framework copy that shares its user and bike models.
+        """Create an independent copy of the visual-ergonomics framework.
 
         Returns
         -------
         VisualErgonomicsFramework
-            New framework instance with the same model objects and visual-cone
-            angle settings. Use :meth:`__deepcopy__` to copy the models too.
+            Copy with independent models, states, settings and overlay files.
         """
+        result = type(self).__new__(type(self))
+        Framework.__init__(result)
+        for name in (
+            "_cone_width_angle_deg",
+            "_cone_height_angle_deg",
+            "_line_of_sight_offset_deg",
+            "_reachability_cache",
+        ):
+            object.__setattr__(result, name, copy.deepcopy(getattr(self, name)))
+        directory = tempfile.TemporaryDirectory(prefix="opensim-visual-ergonomics-")
+        object.__setattr__(result, "_geometry_directory", directory)
+        source_dir = Path(self._geometry_directory.name)
+        target_dir = Path(directory.name)
+        shutil.copytree(source_dir, target_dir, dirs_exist_ok=True)
+        self._copy_into(result)
+        for model in (*result.values(), result._active_composite):
+            if model is None:
+                continue
+            for mesh, filename in get_referenced_meshes(model):
+                path = Path(filename)
+                if path.is_absolute() and path.is_relative_to(source_dir):
+                    mesh.set_mesh_file(str(target_dir / path.relative_to(source_dir)))
+            directories = tuple(
+                target_dir / path.relative_to(source_dir)
+                if path.is_relative_to(source_dir)
+                else path
+                for path in (
+                    Path(entry)
+                    for entry in getattr(model, "geometry_directories", ())
+                )
+            )
+            if isinstance(model, _OPENSIM.Model) and hasattr(model, "geometry_directories"):
+                model.geometry_directories = directories
+        return result
+
+    def __copy__(self) -> Self:
         result = type(self)(
             self.user,
             self.equipment,
@@ -1957,20 +2000,10 @@ class VisualErgonomicsFramework(Framework):
         )
         return result
 
-    def __copy__(self) -> Self:
-        return self.copy()
-
     def __deepcopy__(self, memo: dict[int, Any]) -> Self:
         existing = memo.get(id(self))
         if existing is not None:
             return existing
-        user, equipment = self._clone_models()
-        result = type(self)(
-            user,
-            equipment,
-            self.cone_width_angle_deg,
-            self.cone_height_angle_deg,
-            self.line_of_sight_offset_deg,
-        )
+        result = self.copy()
         memo[id(self)] = result
         return result

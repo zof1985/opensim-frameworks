@@ -14,6 +14,23 @@ def make_user() -> User:
     return User("M", percentile=50.0)
 
 
+def test_user_copy_preserves_pose_and_independent_anthropometry():
+    user = make_user()
+    user.set_body_tilt(-35.0)
+    user.state.setTime(1.25)
+    cloned = user.copy()
+
+    assert type(cloned) is type(user)
+    assert cloned.body_tilt == pytest.approx(user.body_tilt)
+    assert cloned.state.getTime() == pytest.approx(1.25)
+    assert cloned.left_hip == pytest.approx(user.left_hip)
+    initial_height = user.crotch_height
+    cloned.anthropometry.values["crotchheight"] = 999.0
+    cloned.set_body_tilt(12.0)
+    assert user.crotch_height == initial_height
+    assert user.body_tilt == pytest.approx(-35.0)
+
+
 def test_model_object_properties_return_live_objects_keyed_by_name():
     user = make_user()
 

@@ -301,6 +301,24 @@ def test_couplings_are_recreated_on_rebuild_and_copied_with_the_framework():
     assert constraint_names(deep.composite) == ["weld_1"]
 
 
+def test_framework_copy_clones_mutable_coupling_function():
+    framework = make_pair()
+    framework.couple_coordinate(
+        ("a", "/jointset/a_joint/a_q"),
+        ("b", "/jointset/b_joint/b_q"),
+        function=opensim.LinearFunction(2.0, 0.0),
+        name="drive_b",
+    )
+
+    cloned = framework.copy()
+    original_function = framework.couplings["drive_b"].option("function")
+    copied_function = cloned.couplings["drive_b"].option("function")
+    copied_function.setName("copied_function")
+
+    assert original_function.getName() != "copied_function"
+    assert constraint_names(cloned.merge_to_model()) == ["drive_b"]
+
+
 def test_stale_coupling_after_member_removal_fails_clearly_until_uncoupled():
     framework = make_pair()
     framework.couple_weld(("a", "/bodyset/a_body"), ("b", "/bodyset/b_body"))

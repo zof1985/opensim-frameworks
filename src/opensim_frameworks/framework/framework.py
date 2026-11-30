@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import keyword
 import hashlib
 import json
@@ -1149,14 +1150,64 @@ class Framework(dict[str, Model]):
         self._invalidate_snapshot()
 
     def copy(self) -> Self:
-        """Create a shallow copy retaining the same OpenSim model objects.
+        """Create an independent copy of the framework and its models.
 
         Returns
         -------
         Framework
-            New mapping with the same model instances and a copied coupling
-            registry. Member models themselves are not cloned.
+            Copy retaining the current states, couplings and trajectories.
         """
+        result = type(self)()
+        self._copy_into(result)
+        return result
+
+    def _copy_into(self, result: Framework) -> None:
+        for name, model in dict.items(self):
+            result[name] = model.copy()
+        couplings = {}
+        for name, coupling in self._couplings.items():
+            options = tuple(
+                (
+                    key,
+                    value.clone()
+                    if isinstance(value, opensim.OpenSimObject)
+                    else copy.deepcopy(value),
+                )
+                for key, value in coupling.options
+            )
+            couplings[name] = Coupling(
+                coupling.name, coupling.kind, coupling.references, options
+            )
+        object.__setattr__(result, "_couplings", couplings)
+        copied_trajectories = {}
+        for name, trajectory in self._states_trajectories.items():
+            copied = opensim.StatesTrajectory()
+            for index in range(trajectory.getSize()):
+                copied.append(opensim.State(trajectory.get(index)))
+            copied_trajectories[name] = copied
+        object.__setattr__(result, "_states_trajectories", copied_trajectories)
+        composite_trajectory = opensim.StatesTrajectory()
+        for index in range(self._composite_states_trajectory.getSize()):
+            composite_trajectory.append(
+                opensim.State(self._composite_states_trajectory.get(index))
+            )
+        object.__setattr__(result, "_composite_states_trajectory", composite_trajectory)
+        object.__setattr__(result, "_state_times", list(self._state_times))
+        if self._active_composite is not None and self._active_state is not None:
+            composite = opensim.Model(self._active_composite)
+            composite.geometry_directories = tuple(
+                getattr(self._active_composite, "geometry_directories", ())
+            )
+            composite.initSystem()
+            object.__setattr__(result, "_active_composite", composite)
+            object.__setattr__(
+                result, "_active_state", _FrameworkState(self._active_state, composite)
+            )
+            object.__setattr__(
+                result, "_active_path_map", dict(self._active_path_map)
+            )
+
+    def __copy__(self) -> Self:
         result = type(self)(self)
         object.__setattr__(result, "_couplings", dict(self._couplings))
         copied_trajectories = {
@@ -1177,9 +1228,6 @@ class Framework(dict[str, Model]):
         object.__setattr__(result, "_state_times", list(self._state_times))
         return result
 
-    def __copy__(self) -> Self:
-        return self.copy()
-
     def __deepcopy__(self, memo: dict[int, Any]) -> Self:
         """Clone every model into an independent framework.
 
@@ -1199,11 +1247,8 @@ class Framework(dict[str, Model]):
         existing = memo.get(id(self))
         if existing is not None:
             return existing
-        result = type(self)()
+        result = self.copy()
         memo[id(self)] = result
-        for name, model in dict.items(self):
-            result[name] = Model.from_model(model)
-        object.__setattr__(result, "_couplings", dict(self._couplings))
         return result
 
     @property

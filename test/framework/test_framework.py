@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -150,6 +152,125 @@ def test_framework_copies_are_independent_containers():
     assert deep["source"] is not model
     assert isinstance(deep["source"], opensim.Model)
     assert deep["source"].getName() == "source"
+
+
+def test_model_copy_preserves_native_state_and_python_attributes():
+    model = make_pin_model()
+    model.metadata = {"values": [1]}
+    coordinate = model.getCoordinateSet().get(0)
+    coordinate.setValue(model.state, 0.4, False)
+    coordinate.setSpeedValue(model.state, 0.2)
+    coordinate.setLocked(model.state, True)
+    model.state.setTime(2.0)
+
+    cloned = model.copy()
+    clone_coordinate = cloned.getCoordinateSet().get(0)
+    assert type(cloned) is type(model)
+    assert cloned is not model
+    assert clone_coordinate.getValue(cloned.state) == pytest.approx(0.4)
+    assert clone_coordinate.getSpeedValue(cloned.state) == pytest.approx(0.2)
+    assert clone_coordinate.getLocked(cloned.state)
+    assert cloned.state.getTime() == pytest.approx(2.0)
+    cloned.metadata["values"].append(2)
+    cloned.getBodySet().get("body").setMass(2.0)
+    assert model.metadata == {"values": [1]}
+    assert model.getBodySet().get("body").getMass() == pytest.approx(1.0)
+
+
+def test_framework_copy_clones_models_and_recorded_states():
+    model = make_pin_model()
+    framework = Framework({"arm": model})
+    coordinate = model.getCoordinateSet().get(0)
+    for time in (0.0, 1.0):
+        coordinate.setValue(model.state, time * 0.2, False)
+        framework.record_state(time)
+
+    cloned = framework.copy()
+
+    assert cloned.arm is not model
+    assert cloned.state_times == framework.state_times
+    assert cloned.states_trajectories["arm"].getSize() == 2
+    assert cloned.states_trajectory.getSize() == 2
+    assert cloned.arm.getCoordinateSet().get(0).getValue(cloned.arm.state) == pytest.approx(0.2)
+    cloned.arm.getBodySet().get("body").setMass(3.0)
+    assert model.getBodySet().get("body").getMass() == pytest.approx(1.0)
+    cloned.record_state(2.0)
+    assert framework.state_times == (0.0, 1.0)
+
+
+def test_visual_framework_copy_keeps_own_overlay_files():
+    from opensim_frameworks.framework import VisualErgonomicsFramework
+
+    framework = VisualErgonomicsFramework.__new__(VisualErgonomicsFramework)
+    Framework.__init__(framework)
+    directory = tempfile.TemporaryDirectory()
+    object.__setattr__(framework, "_geometry_directory", directory)
+    object.__setattr__(framework, "_cone_width_angle_deg", 30.0)
+    object.__setattr__(framework, "_cone_height_angle_deg", 30.0)
+    object.__setattr__(framework, "_line_of_sight_offset_deg", -15.0)
+    object.__setattr__(framework, "_reachability_cache", {"values": [1]})
+    mesh_path = Path(directory.name) / "overlay.vtp"
+    mesh_path.write_text("test", encoding="utf-8")
+    model = make_single_body_model()
+    model.getBodySet().get("body").attachGeometry(opensim.Mesh(str(mesh_path)))
+    model.geometry_directories = (Path(directory.name),)
+    model.initSystem()
+    framework["visualization"] = model
+
+    cloned = framework.copy()
+    source_mesh = model.getBodySet().get("body").get_attached_geometry(0)
+    copied_mesh = cloned.visualization.getBodySet().get("body").get_attached_geometry(0)
+    source_path = Path(opensim.Mesh.safeDownCast(source_mesh).get_mesh_file())
+    copied_path = Path(opensim.Mesh.safeDownCast(copied_mesh).get_mesh_file())
+    assert copied_path != source_path
+    assert copied_path.read_text(encoding="utf-8") == "test"
+    cloned._reachability_cache["values"].append(2)
+    assert framework._reachability_cache == {"values": [1]}
+    directory.cleanup()
+    assert copied_path.exists()
+
+
+def test_visual_framework_constructs_and_copies_overlays():
+    import numpy as np
+
+    from opensim_frameworks import Equipment, User
+    from opensim_frameworks.framework import VisualErgonomicsFramework
+
+    class ScreenEquipment(Equipment):
+        def __init__(self):
+            Model.__init__(self)
+
+        def _build(self):
+            pass
+
+        def fit_user(self, *args, **kwargs):
+            pass
+
+        def has_screen(self):
+            return True
+
+        def screen_panel_corners(self, position=None):
+            return np.array(
+                [[1.0, 1.0, -0.1], [1.0, 1.0, 0.1],
+                 [1.0, 1.2, 0.1], [1.0, 1.2, -0.1]]
+            )
+
+    user = User("M", height_cm=170)
+    user.set_body_tilt(-10)
+    framework = VisualErgonomicsFramework(user, ScreenEquipment(), 45, 40)
+    cloned = framework.copy()
+
+    assert cloned.user is not user
+    assert cloned.equipment is not framework.equipment
+    assert cloned.visualization is not framework.visualization
+    assert cloned.cone_width_angle_deg == 45
+    assert cloned.cone_height_angle_deg == 40
+    assert cloned.user.body_tilt == pytest.approx(-10)
+    cloned.user.set_body_tilt(-20)
+    cloned._refresh_visualization()
+    assert user.body_tilt == pytest.approx(-10)
+    assert cloned.visualization.getBodySet().getSize() == 4
+    assert framework.visualization.getBodySet().getSize() == 4
 
 
 def test_merge_to_model_clones_members_and_resolves_component_name_collisions():
