@@ -1081,3 +1081,18 @@ def test_user_registers_its_own_mesh_directory_for_viewer():
 
     assert DEFAULT_MESHES_DIR in user.geometry_directories
     assert user.visualizer is None
+
+
+@requires_opensim
+def test_ankle_thickness_is_the_minor_axis_of_the_ankle_ellipse():
+    user = make_user(gender="M")
+    values = user.anthropometry.values
+    half_width = values["bimalleolarbreadth"] / 2000.0
+    half_depth = user.ankle_thickness / 2.0
+    perimeter = math.pi * (
+        3 * (half_width + half_depth)
+        - math.sqrt((3 * half_width + half_depth) * (half_width + 3 * half_depth))
+    )
+
+    assert perimeter == pytest.approx(values["anklecircumference"] / 1000.0, rel=1e-6)
+    assert 0 < user.ankle_thickness < 2 * half_width * 2

@@ -515,6 +515,11 @@ centres at the current posture and are not ANSUR measurements. For example,
 `biacromial_breadth` is an ANSUR measurement; they are independent and
 generally do not have the same value.
 
+`ankle_thickness` (metres) is an estimate of the antero-posterior ankle
+thickness: the minor axis of the ellipse whose major axis is the ANSUR
+`bimalleolarbreadth` and whose perimeter equals the ANSUR `anklecircumference`.
+It does not depend on posture.
+
 ### Known update_state() limitation
 
 The patella coordinates (`knee_angle_l_beta` and `knee_angle_r_beta`) are

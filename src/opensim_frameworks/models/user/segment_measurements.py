@@ -19,6 +19,40 @@ class _SegmentMeasurementMixin:
     """Every body-segment length/circumference/depth/width property."""
 
     @property
+    def ankle_thickness(self) -> float:
+        """Return the antero-posterior ankle thickness, estimated from ANSUR.
+
+        The ankle section is modelled as an ellipse whose major axis is the
+        ANSUR ``bimalleolarbreadth`` and whose perimeter (Ramanujan
+        approximation) equals the ANSUR ``anklecircumference``; the value is
+        the length of its minor axis. It is an estimate, not a direct ANSUR
+        measurement, and does not depend on the model's current posture.
+
+        Returns
+        -------
+        float
+            Ankle thickness, in metres.
+        """
+        values = self._reference.values
+        circumference = float(values["anklecircumference"])
+        half_width = float(values["bimalleolarbreadth"]) / 2.0
+
+        def perimeter(half_depth: float) -> float:
+            a, b = half_width, half_depth
+            return math.pi * (
+                3.0 * (a + b) - math.sqrt((3.0 * a + b) * (a + 3.0 * b))
+            )
+
+        low, high = 1e-6, 4.0 * half_width
+        for _ in range(80):
+            middle = (low + high) / 2.0
+            if perimeter(middle) < circumference:
+                low = middle
+            else:
+                high = middle
+        return (low + high) / 1000.0
+
+    @property
     def left_foot_length(self) -> float:
         """Return left foot length, from ANSUR, independent of posture.
 
