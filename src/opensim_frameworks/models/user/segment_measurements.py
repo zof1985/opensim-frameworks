@@ -55,7 +55,7 @@ class _SegmentMeasurementMixin:
     def left_foot_height(self) -> float:
         """Return the left foot's height above the ground.
 
-        Approximated as the ``y`` coordinate of :attr:`left_ankle` (the
+        Approximated as the ``y`` coordinate of :attr:`left_ankle_center` (the
         left ankle joint centre), at the model's current posture -- this is
         an approximation of the sole's height, not a direct measurement of
         the foot's own geometry.
@@ -71,7 +71,7 @@ class _SegmentMeasurementMixin:
     def right_foot_height(self) -> float:
         """Return the right foot's height above the ground.
 
-        Approximated as the ``y`` coordinate of :attr:`right_ankle` (the
+        Approximated as the ``y`` coordinate of :attr:`right_ankle_center` (the
         right ankle joint centre), at the model's current posture -- this
         is an approximation of the sole's height, not a direct measurement
         of the foot's own geometry.
@@ -87,7 +87,7 @@ class _SegmentMeasurementMixin:
     def left_thigh_length(self) -> float:
         """Return the left thigh length, at the model's current posture.
 
-        Euclidean distance between :attr:`left_hip` and :attr:`left_knee`
+        Euclidean distance between :attr:`left_hip_center` and :attr:`left_knee_center`
         in the ground frame; since both depend on posture, this changes as
         the hip/knee angles change (it is not a fixed ANSUR measurement).
 
@@ -104,7 +104,7 @@ class _SegmentMeasurementMixin:
     def right_thigh_length(self) -> float:
         """Return the right thigh length, at the model's current posture.
 
-        Euclidean distance between :attr:`right_hip` and :attr:`right_knee`
+        Euclidean distance between :attr:`right_hip_center` and :attr:`right_knee_center`
         in the ground frame; since both depend on posture, this changes as
         the hip/knee angles change (it is not a fixed ANSUR measurement).
 
@@ -121,7 +121,7 @@ class _SegmentMeasurementMixin:
     def left_shank_length(self) -> float:
         """Return the left shank length, at the model's current posture.
 
-        Euclidean distance between :attr:`left_knee` and :attr:`left_ankle`
+        Euclidean distance between :attr:`left_knee_center` and :attr:`left_ankle_center`
         in the ground frame; since both depend on posture, this changes as
         the knee/ankle angles change (it is not a fixed ANSUR measurement).
 
@@ -138,8 +138,8 @@ class _SegmentMeasurementMixin:
     def right_shank_length(self) -> float:
         """Return the right shank length, at the model's current posture.
 
-        Euclidean distance between :attr:`right_knee` and
-        :attr:`right_ankle` in the ground frame; since both depend on
+        Euclidean distance between :attr:`right_knee_center` and
+        :attr:`right_ankle_center` in the ground frame; since both depend on
         posture, this changes as the knee/ankle angles change (it is not a
         fixed ANSUR measurement).
 
@@ -158,8 +158,8 @@ class _SegmentMeasurementMixin:
 
         Euclidean distance between a "hip centre" and a "shoulder centre",
         each the midpoint between the corresponding left/right joint
-        centres (:attr:`left_hip`/:attr:`right_hip` and
-        :attr:`left_shoulder`/:attr:`right_shoulder`). Since all four
+        centres (:attr:`left_hip_center`/:attr:`right_hip_center` and
+        :attr:`left_shoulder_center`/:attr:`right_shoulder_center`). Since all four
         inputs depend on posture, this changes with the current hip/spine
         posture (it is not a fixed ANSUR measurement).
 
@@ -183,8 +183,8 @@ class _SegmentMeasurementMixin:
     def shoulder_width(self) -> float:
         """Return the left-to-right shoulder joint centre distance.
 
-        Euclidean distance between :attr:`left_shoulder` and
-        :attr:`right_shoulder`, at the model's current posture -- a
+        Euclidean distance between :attr:`left_shoulder_center` and
+        :attr:`right_shoulder_center`, at the model's current posture -- a
         geometric measurement, not read from ANSUR. See
         :attr:`biacromial_breadth` for the ANSUR-measured equivalent; the
         two are independent and generally do not coincide numerically (see
@@ -241,8 +241,8 @@ class _SegmentMeasurementMixin:
     def left_arm_length(self) -> float:
         """Return the left upper-arm length, at the model's current posture.
 
-        Euclidean distance between :attr:`left_shoulder` and
-        :attr:`left_elbow` in the ground frame; since both depend on
+        Euclidean distance between :attr:`left_shoulder_center` and
+        :attr:`left_elbow_center` in the ground frame; since both depend on
         posture, this changes as the shoulder/elbow angles change (it is
         not a fixed ANSUR measurement).
 
@@ -259,8 +259,8 @@ class _SegmentMeasurementMixin:
     def right_arm_length(self) -> float:
         """Return the right upper-arm length, at the model's current posture.
 
-        Euclidean distance between :attr:`right_shoulder` and
-        :attr:`right_elbow` in the ground frame; since both depend on
+        Euclidean distance between :attr:`right_shoulder_center` and
+        :attr:`right_elbow_center` in the ground frame; since both depend on
         posture, this changes as the shoulder/elbow angles change (it is
         not a fixed ANSUR measurement).
 
@@ -277,7 +277,7 @@ class _SegmentMeasurementMixin:
     def left_forearm_length(self) -> float:
         """Return the left forearm length, at the model's current posture.
 
-        Euclidean distance between :attr:`left_elbow` and :attr:`left_wrist`
+        Euclidean distance between :attr:`left_elbow_center` and :attr:`left_wrist_center`
         in the ground frame; since both depend on posture, this changes as
         the elbow/wrist/forearm angles change (it is not a fixed ANSUR
         measurement).
@@ -295,8 +295,8 @@ class _SegmentMeasurementMixin:
     def right_forearm_length(self) -> float:
         """Return the right forearm length, at the model's current posture.
 
-        Euclidean distance between :attr:`right_elbow` and
-        :attr:`right_wrist` in the ground frame; since both depend on
+        Euclidean distance between :attr:`right_elbow_center` and
+        :attr:`right_wrist_center` in the ground frame; since both depend on
         posture, this changes as the elbow/wrist/forearm angles change (it
         is not a fixed ANSUR measurement).
 

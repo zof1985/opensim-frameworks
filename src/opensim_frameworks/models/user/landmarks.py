@@ -1,7 +1,9 @@
 """Aggregated joint-centre and marker landmarks, in the ground frame.
 
-complements :mod:`.joint_centers_generated` (per-joint named properties such
-as ``pelvis``/``left_hip``, each a thin wrapper around :meth:`joint_center`):
+complements :mod:`.joint_centers_generated` (per-joint named properties:
+``pelvis``/``left_hip``/... return the live OpenSim joint object, while
+``pelvis_center``/``left_hip_center``/... are thin wrappers around
+:meth:`joint_center`):
 this module defines ``joint_center`` itself, the aggregated
 ``joint_centers`` dict, marker-based landmarks (eye/palm/foot markers,
 individual heel/toe/metatarsal properties), the whole-body centre of mass
@@ -63,6 +65,28 @@ class _LandmarkMixin:
         position = frame.getPositionInGround(self.state)
         return (position.get(0), position.get(1), position.get(2))
 
+    def _joint(self, joint_name: str) -> osim.Joint:
+        """Return a named joint, downcast to its concrete OpenSim class.
+
+        ``JointSet.get`` returns the generic ``opensim.Joint`` wrapper; the
+        class-specific API (e.g. ``PinJoint``, ``CustomJoint``) is only
+        reachable after ``safeDownCast``. The returned object is live (not a
+        copy).
+
+        Parameters
+        ----------
+        joint_name : str
+            Name of the OpenSim joint to return.
+
+        Returns
+        -------
+        opensim.Joint
+            The joint, as an instance of its concrete class.
+        """
+        # Fetch the generic joint, then downcast it to the class it reports.
+        joint = self.getJointSet().get(joint_name)
+        return getattr(osim, joint.getConcreteClassName()).safeDownCast(joint)
+
     def _joint_center(self, joint_name: str) -> tuple[float, float, float]:
         """Backward-compatible alias for :meth:`joint_center`."""
         return self.joint_center(joint_name)
@@ -71,9 +95,11 @@ class _LandmarkMixin:
     def joint_centers(self) -> dict[str, tuple[float, float, float]]:
         """Return every named joint centre at once, in the ground frame.
 
-        Equivalent to calling every individual joint-centre property below
-        (``pelvis``, ``left_hip``, ``right_knee``, ...) and collecting the
-        results into one dictionary, keyed by the same friendly names.
+        Equivalent to calling every individual joint-centre property
+        (``pelvis_center``, ``left_hip_center``, ``right_knee_center``, ...)
+        and collecting the results into one dictionary, keyed by the
+        friendly joint names without the ``_center`` suffix (``"pelvis"``,
+        ``"left_hip"``, ...).
         Reflects the model's current posture: each position is computed via
         ``getPositionInGround`` with an automatic ``realizePosition``, so it
         is correct immediately after a posture setter, with no need to call
@@ -292,8 +318,8 @@ class _LandmarkMixin:
 
         ``reference`` is any ground-frame point belonging to this model --
         e.g. :attr:`com`, :attr:`cop`, a :attr:`joint_centers` entry, or one
-        of the named joint-centre properties (``left_ankle``, ``pelvis``,
-        ...). The whole model is translated rigidly through its root
+        of the named joint-centre properties (``left_ankle_center``,
+        ``pelvis_center``, ...). The whole model is translated rigidly through its root
         (``pelvis_tx``/``pelvis_ty``/``pelvis_tz``): relative posture and
         joint angles are unaffected. Calls :meth:`update_state` internally,
         so derived quantities are immediately up to date.

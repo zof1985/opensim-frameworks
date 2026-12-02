@@ -11,15 +11,16 @@ from opensim_frameworks.models.user.data import (
     load_ansur,
     resolve_reference,
 )
+from opensim_frameworks.models.user.joint_center_table import JOINT_CENTER_ENTRIES
 from opensim_frameworks.models.user.hand import MOVING_HAND_SEGMENTS
 from opensim_frameworks.models.user.finger_posture_generated import (
     _FingerPostureMixin,
 )
 from opensim_frameworks.models.user.user import (
     DEFAULT_MESHES_DIR,
-    _FOOT_MARKER_NAMES,
     _JOINT_CENTER_NAMES,
 )
+from opensim_frameworks.models.user.landmarks import _FOOT_MARKER_NAMES
 from opensim_frameworks.utils.opensim import read_vtp_vertices
 from opensim_frameworks.models.user.posture_table import (
     POSTURE_COORDINATE_NAMES as _POSTURE_COORDINATE_NAMES,
@@ -398,8 +399,8 @@ def test_mass_kg_does_not_affect_geometric_scaling():
     assert light_user.right_thigh_length == pytest.approx(
         default_user.right_thigh_length
     )
-    assert heavy_user.left_hip == pytest.approx(default_user.left_hip)
-    assert light_user.left_hip == pytest.approx(default_user.left_hip)
+    assert heavy_user.left_hip_center == pytest.approx(default_user.left_hip_center)
+    assert light_user.left_hip_center == pytest.approx(default_user.left_hip_center)
 
 
 @requires_opensim
@@ -856,12 +857,50 @@ def test_joint_center_property_matches_the_opensim_joint_position(
     frame = user.getJointSet().get(joint_name).getChildFrame()
     expected = frame.getPositionInGround(user.state)
 
-    assert getattr(user, property_name) == pytest.approx(
+    assert getattr(user, f"{property_name}_center") == pytest.approx(
         (expected.get(0), expected.get(1), expected.get(2))
     )
     assert user.joint_center(joint_name) == pytest.approx(
         (expected.get(0), expected.get(1), expected.get(2))
     )
+
+
+@requires_opensim
+@pytest.mark.parametrize("entry", JOINT_CENTER_ENTRIES, ids=lambda e: e.attr_name)
+def test_joint_property_returns_the_live_concrete_opensim_joint(entry):
+    user = make_user(gender="M")
+
+    joint = getattr(user, entry.attr_name)
+
+    assert isinstance(joint, opensim.Joint)
+    assert isinstance(joint, getattr(opensim, entry.joint_class))
+    assert joint.getName() == entry.joint_name
+    assert joint.getConcreteClassName() == entry.joint_class
+    # Same underlying component as the model's joint set, not a copy.
+    assert joint.getAbsolutePathString() == (
+        user.getJointSet().get(entry.joint_name).getAbsolutePathString()
+    )
+    assert user.joints[entry.joint_name].getName() == entry.joint_name
+
+
+@requires_opensim
+def test_joint_property_exposes_the_class_specific_api():
+    user = make_user(gender="M")
+
+    assert isinstance(user.left_elbow, opensim.PinJoint)
+    assert user.left_elbow.get_coordinates(0).getName() == "elbow_flex_l"
+    assert isinstance(user.right_wrist, opensim.UniversalJoint)
+    assert isinstance(user.right_shoulder, opensim.CustomJoint)
+    assert isinstance(user.right_shoulder_center, tuple)
+
+
+def test_joint_property_and_center_names_do_not_collide():
+    names = [entry.attr_name for entry in JOINT_CENTER_ENTRIES]
+    attributes = names + [f"{name}_center" for name in names]
+
+    assert len(set(attributes)) == len(attributes)
+    for name in attributes:
+        assert isinstance(getattr(User, name, None), property)
 
 
 @requires_opensim
@@ -872,17 +911,17 @@ def test_joint_centers_dict_matches_every_named_property():
 
     assert set(centers) == set(_JOINT_CENTER_NAMES)
     for name in _JOINT_CENTER_NAMES:
-        assert centers[name] == pytest.approx(getattr(user, name))
+        assert centers[name] == pytest.approx(getattr(user, f"{name}_center"))
 
 
 @requires_opensim
 def test_joint_center_reflects_posture_without_calling_update_state():
     user = make_user(gender="M")
-    before = user.right_knee
+    before = user.right_knee_center
 
     user.set_right_knee_flexionextension(45.0)
 
-    assert user.right_knee != pytest.approx(before)
+    assert user.right_knee_center != pytest.approx(before)
 
 
 @requires_opensim
@@ -915,10 +954,10 @@ def test_thigh_and_shank_length_match_joint_center_distances():
     user = make_user(gender="M")
 
     assert user.right_thigh_length == pytest.approx(
-        math.dist(user.right_hip, user.right_knee)
+        math.dist(user.right_hip_center, user.right_knee_center)
     )
     assert user.right_shank_length == pytest.approx(
-        math.dist(user.right_knee, user.right_ankle)
+        math.dist(user.right_knee_center, user.right_ankle_center)
     )
 
 
@@ -927,24 +966,24 @@ def test_arm_and_forearm_length_match_joint_center_distances():
     user = make_user(gender="M")
 
     assert user.right_arm_length == pytest.approx(
-        math.dist(user.right_shoulder, user.right_elbow)
+        math.dist(user.right_shoulder_center, user.right_elbow_center)
     )
     assert user.right_forearm_length == pytest.approx(
-        math.dist(user.right_elbow, user.right_wrist)
+        math.dist(user.right_elbow_center, user.right_wrist_center)
     )
 
 
 @requires_opensim
 def test_torso_height_and_shoulder_width_match_joint_center_geometry():
     user = make_user(gender="M")
-    hip_center = tuple((a + b) / 2 for a, b in zip(user.left_hip, user.right_hip))
+    hip_center = tuple((a + b) / 2 for a, b in zip(user.left_hip_center, user.right_hip_center))
     shoulder_center = tuple(
-        (a + b) / 2 for a, b in zip(user.left_shoulder, user.right_shoulder)
+        (a + b) / 2 for a, b in zip(user.left_shoulder_center, user.right_shoulder_center)
     )
 
     assert user.torso_height == pytest.approx(math.dist(hip_center, shoulder_center))
     assert user.shoulder_width == pytest.approx(
-        math.dist(user.left_shoulder, user.right_shoulder)
+        math.dist(user.left_shoulder_center, user.right_shoulder_center)
     )
 
 
@@ -961,8 +1000,8 @@ def test_shoulder_width_and_biacromial_breadth_are_independent_measures():
 def test_left_foot_height_is_the_ankle_joint_height():
     user = make_user(gender="M")
 
-    assert user.left_foot_height == pytest.approx(user.left_ankle[1])
-    assert user.right_foot_height == pytest.approx(user.right_ankle[1])
+    assert user.left_foot_height == pytest.approx(user.left_ankle_center[1])
+    assert user.right_foot_height == pytest.approx(user.right_ankle_center[1])
 
 
 @requires_opensim

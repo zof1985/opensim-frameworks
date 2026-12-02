@@ -409,7 +409,7 @@ class _PostureMixin:
         the knee (shank swings backward), while negative values would
         extend it past straight if a custom range allowed them.
 
-        The patella (:attr:`left_patella`) is kinematically coupled to
+        The patella (:attr:`left_patella_center`) is kinematically coupled to
         this coordinate through a ``CoordinateCouplerConstraint`` in the
         base model. :meth:`update_state` does **not** resolve that
         coupling (a documented limitation, see the README): call
@@ -455,7 +455,7 @@ class _PostureMixin:
         ``range_max``; this property returns the value currently held by
         OpenSim.
         Note that the coupled patella position
-        (:attr:`left_patella`) does not automatically reflect a knee angle
+        (:attr:`left_patella_center`) does not automatically reflect a knee angle
         written mid-edit until :meth:`reinitialize` is called (see
         :meth:`set_left_knee_flexionextension`).
 
@@ -481,7 +481,7 @@ class _PostureMixin:
         the knee (shank swings backward), while negative values would
         extend it past straight if a custom range allowed them.
 
-        The patella (:attr:`right_patella`) is kinematically coupled to
+        The patella (:attr:`right_patella_center`) is kinematically coupled to
         this coordinate through a ``CoordinateCouplerConstraint`` in the
         base model. :meth:`update_state` does **not** resolve that
         coupling (a documented limitation, see the README): call
@@ -527,7 +527,7 @@ class _PostureMixin:
         ``range_max``; this property returns the value currently held by
         OpenSim.
         Note that the coupled patella position
-        (:attr:`right_patella`) does not automatically reflect a knee
+        (:attr:`right_patella_center`) does not automatically reflect a knee
         angle written mid-edit until :meth:`reinitialize` is called (see
         :meth:`set_right_knee_flexionextension`).
 

@@ -23,7 +23,7 @@ def test_user_copy_preserves_pose_and_independent_anthropometry():
     assert type(cloned) is type(user)
     assert cloned.body_tilt == pytest.approx(user.body_tilt)
     assert cloned.state.getTime() == pytest.approx(1.25)
-    assert cloned.left_hip == pytest.approx(user.left_hip)
+    assert cloned.left_hip_center == pytest.approx(user.left_hip_center)
     initial_height = user.crotch_height
     cloned.anthropometry.values["crotchheight"] = 999.0
     cloned.set_body_tilt(12.0)

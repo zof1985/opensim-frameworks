@@ -137,7 +137,9 @@ class _Rider:
         )
 
     def _mid_hip(self) -> np.ndarray:
-        return (np.asarray(self.user.right_hip) + np.asarray(self.user.left_hip)) / 2
+        right_hip = np.asarray(self.user.right_hip_center)
+        left_hip = np.asarray(self.user.left_hip_center)
+        return (right_hip + left_hip) / 2
 
     def place_pelvis(self, hip_target: np.ndarray) -> None:
         translation = hip_target - self.hip_offset
@@ -355,7 +357,7 @@ class _LegFit:
         pitch_l = _pitch(rider.body_rotation("calcn_l"), rider.foot["l"]["neutral"])
         return {
             "values": values,
-            "knee_x": float(rider.user.right_knee[0]),
+            "knee_x": float(rider.user.right_knee_center[0]),
             "residual": float(
                 max(
                     np.abs(contact_residual(sol.x)).max()

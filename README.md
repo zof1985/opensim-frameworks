@@ -496,8 +496,20 @@ the value actually held by OpenSim, including any coordinate clamping.
 
 ### Joint centres and derived measurements
 
-Joint-centre properties return the current child-frame origin in the ground
-frame, in metres. Derived geometric measurements are calculated from those
+Each joint has two properties. `<joint>` (for example `user.left_elbow`)
+returns the live OpenSim joint, downcast to its concrete class (`PinJoint`,
+`CustomJoint` or `UniversalJoint`), so its class-specific API is available.
+`<joint>_center` (for example `user.left_elbow_center`) returns the current
+child-frame origin in the ground frame as an `(x, y, z)` tuple, in metres.
+Before this change `user.left_elbow` returned that tuple; code that needs the
+coordinates must now use `left_elbow_center`.
+
+```python
+elbow = user.left_elbow            # opensim.PinJoint
+x, y, z = user.left_elbow_center   # metres, ground frame
+```
+
+Derived geometric measurements are calculated from those
 centres at the current posture and are not ANSUR measurements. For example,
 `shoulder_width` is the distance between the shoulder joint centres, whereas
 `biacromial_breadth` is an ANSUR measurement; they are independent and

@@ -6,8 +6,8 @@ Each other concern is a private mixin composed into :class:`User`:
 explicit measurement setters (:mod:`.measurement_generated`), posture
 setter/getter pairs for the bundled model's native coordinates
 (:mod:`.posture_generated`) and for the custom neck/skull joints
-(:mod:`.neck_posture`), per-joint centre properties
-(:mod:`.joint_centers_generated`) and aggregated landmark/marker properties
+(:mod:`.neck_posture`), per-joint properties
+(joint objects and ``*_center`` tuples, :mod:`.joint_centers_generated`) and aggregated landmark/marker properties
 (:mod:`.landmarks`), anthropometric scaling internals (:mod:`.scaling`),
 derived body-segment measurements (:mod:`.segment_measurements`), finger
 coordinates and hand intersection checks (:mod:`.fingers`), and the grasp of
@@ -133,6 +133,10 @@ class User(
     here, total mass can also be recalibrated after construction, via
     :meth:`set_mass_kg`. Body posture angles are exposed through
     ``set_<joint>_<motion>``/``<joint>_<motion>`` setter/getter pairs.
+    Each joint is exposed as ``<joint>`` (for example ``left_elbow``), which
+    returns the live OpenSim joint downcast to its concrete class, and as
+    ``<joint>_center`` (``left_elbow_center``), which returns the joint centre
+    as an ``(x, y, z)`` tuple in metres in the ground frame.
     Finger coordinates are accessed with :meth:`finger_coordinate`,
     :meth:`set_finger_angle`, and :meth:`finger_angle`. They are initially
     locked at the corrected reference pose, which is not an anatomical zero.
