@@ -24,6 +24,7 @@ from .opensim import (
 __all__ = [
     "enclosing_capsule",
     "segment_pair_distance",
+    "planar_two_link_ik",
     "get_mesh_vertices_in_ground",
     "enclosing_parallelepiped",
     "fit_parallelepiped",
@@ -762,3 +763,62 @@ def segment_pair_distance(
     interior = np.linalg.norm(w + s[:, None] * u - t[:, None] * v, axis=1)
     candidates.append(np.where(valid, interior, np.inf))
     return np.min(np.stack(candidates), axis=0)
+
+
+def planar_two_link_ik(
+    target: Sequence[float],
+    base: Sequence[float],
+    length1: float,
+    length2: float,
+) -> list[tuple[float, float]]:
+    """Closed-form inverse kinematics of a planar chain of two links.
+
+    The first link goes from ``base`` to the joint, the second from the joint
+    to ``target`` (cosine law). Both intersections of the two circles are
+    returned.
+
+    Parameters
+    ----------
+    target : sequence of 2 floats
+        Point to reach.
+    base : sequence of 2 floats
+        Fixed end of the first link (same units as the lengths).
+    length1, length2 : float
+        Link lengths, > 0.
+
+    Returns
+    -------
+    list of tuple
+        Two ``(angle1, angle2)`` solutions (the first with the joint on the
+        left of the base-target line, the second on the right), the absolute
+        directions in radians, counter-clockwise from +x, of the first link
+        (base -> joint) and of the second link (joint -> target). The two
+        coincide when the target is on the boundary of the reachable annulus.
+
+    Raises
+    ------
+    ValueError
+        If a length is not positive or the target is out of reach, i.e. its
+        distance from the base is not within ``|length1 - length2|`` and
+        ``length1 + length2``.
+    """
+    if not (length1 > 0.0 and length2 > 0.0):
+        raise ValueError("the link lengths must be positive")
+    base = np.asarray(base, dtype=float)
+    vector = np.asarray(target, dtype=float) - base
+    reach = float(np.linalg.norm(vector))
+    if not abs(length1 - length2) <= reach <= length1 + length2:
+        raise ValueError(
+            f"the target at {reach:.4g} from the base is out of reach of the "
+            f"two links ({abs(length1 - length2):.4g} to {length1 + length2:.4g})"
+        )
+    cosine = (length1**2 + reach**2 - length2**2) / (2.0 * length1 * reach)
+    spread = math.acos(min(1.0, max(-1.0, cosine)))
+    direction = math.atan2(vector[1], vector[0])
+    solutions = []
+    for sign in (1.0, -1.0):
+        angle1 = direction + sign * spread
+        joint = base + length1 * np.array([math.cos(angle1), math.sin(angle1)])
+        to_target = base + vector - joint
+        solutions.append((angle1, math.atan2(to_target[1], to_target[0])))
+    return solutions

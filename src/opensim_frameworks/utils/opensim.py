@@ -19,6 +19,8 @@ __all__ = [
     "resolve_geometry_file",
     "vec3_to_numpy",
     "numpy_to_vec3",
+    "vector_to_numpy",
+    "numpy_to_vector",
     "rotation_to_numpy",
     "numpy_to_rotation",
     "local_to_global",
@@ -202,6 +204,58 @@ def numpy_to_vec3(value: Any) -> Any:
     No units or reference frame are changed.
     """
     return _as_vec3(value, _conversion_opensim())
+
+
+def vector_to_numpy(value: Any) -> np.ndarray:
+    """Convert an OpenSim ``Vector`` (e.g. state variable values) to a NumPy array.
+
+    Parameters
+    ----------
+    value : opensim.Vector
+        Vector of any size.
+
+    Returns
+    -------
+    numpy.ndarray, shape (n,)
+        Copy of the vector's entries, with dtype float.
+
+    Raises
+    ------
+    TypeError
+        If ``value`` is not an OpenSim Vector.
+    """
+    opensim = _conversion_opensim()
+    if not isinstance(value, opensim.Vector):
+        raise TypeError("value must be an OpenSim Vector")
+    return np.array([value.get(index) for index in range(value.size())], dtype=float)
+
+
+def numpy_to_vector(value: Any) -> Any:
+    """Convert a one-dimensional array to an OpenSim ``Vector``.
+
+    Parameters
+    ----------
+    value : array-like, shape (n,)
+        Numeric entries.
+
+    Returns
+    -------
+    opensim.Vector
+        Vector of size ``n`` with the given entries.
+
+    Raises
+    ------
+    ValueError
+        If the input is not one-dimensional.
+    """
+    opensim = _conversion_opensim()
+    array = np.asarray(value, dtype=float)
+    if array.ndim != 1:
+        raise ValueError("value must be one-dimensional")
+    vector = opensim.Vector(len(array), 0.0)
+    for index, entry in enumerate(array):
+        vector.set(index, float(entry))
+    return vector
 
 
 def _validate_rotation_matrix(matrix: np.ndarray) -> None:

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
@@ -12,6 +14,15 @@ import numpy as np
 
 from ...utils.opensim import import_opensim
 from ..model import Model
+from .parameters import (
+    Coord,
+    Param,
+    _coordinate_getter,
+    _coordinate_setter,
+    _parameter_setter,
+    _range_getter,
+    _stored_property,
+)
 from .screen import Screen
 
 opensim = import_opensim()
@@ -26,15 +37,56 @@ class Equipment(Model, ABC):
     screen, :attr:`screen` returns its OpenSim body;
     otherwise it returns ``None``. The default initializer loads a serialized
     ``.osim`` model from the subclass's ``_model_path`` asset directory,
-    calling ``_build`` first when that file is missing. Subclasses that build
-    parameter-specific models in memory can provide their own initializer.
+    calling ``_build`` first when that file is missing.
+
+    Equipment whose model is generated in memory from parameters declares
+    them instead of providing its own initializer: ``parameters`` (a tuple of
+    :class:`Param`) and, for its single-DOF coordinates, ``coordinates`` (a
+    tuple of :class:`Coord`); it then implements ``_build`` and ``fit_user``.
+    For such a subclass the base class provides
+
+    * a constructor taking the parameters by position (table order) or
+      keyword, with their defaults and validation (``__signature__`` is set
+      from the table);
+    * the property and the setter of every parameter, and the value, range
+      and setter of every coordinate (a method or property defined by the
+      subclass takes precedence);
+    * ``get_config`` / ``set_config`` for ``.osf`` archives, from the table;
+    * rollback of a setter whose new value fails validation.
+
+    Setters validate, store, run ``_on_change`` and ``_validate`` and rebuild
+    the model (unless the parameter has ``rebuild=False``). Hooks for the
+    subclass:
+
+    ``_init_derived()``
+        Compute the derived attributes (listed in ``derived``) after the
+        parameters are stored (constructor, ``set_config``).
+    ``_on_change(name, old)``
+        Update derived attributes after parameter ``name`` changed; ``old`` is
+        the snapshot before the change. May raise ``ValueError``.
+    ``_validate()``
+        Cross-parameter checks (call ``super()._validate()`` to keep the check
+        of the initial coordinate values).
+    ``_check_coordinate(name, low, high)``
+        Extra check of the limits requested for a coordinate.
     """
 
     _model_path: ClassVar[Path | None] = None
     _model_filename: ClassVar[str] = "model.osim"
     _rebuild_model_on_init: ClassVar[bool] = False
+    #: constructor parameters of equipment generated from them (see the class docstring)
+    parameters: ClassVar[tuple[Param, ...]] = ()
+    #: single-DOF coordinates tied to parameters (initial value and limits)
+    coordinates: ClassVar[tuple[Coord, ...]] = ()
+    #: names of derived attributes (``_<name>``) restored when a setter fails
+    derived: ClassVar[tuple[str, ...]] = ()
 
-    def __init__(self) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if self.parameters:
+            self._init_from_parameters(args, kwargs)
+            return
+        if args or kwargs:
+            raise TypeError(f"{type(self).__name__} takes no parameters")
         self.opensim = opensim
         model_directory = self.model_path
         mesh_directory = self.mesh_path
@@ -67,14 +119,40 @@ class Equipment(Model, ABC):
         self.state = self.initSystem()
         self.realizePosition(self.state)
 
-    def set_config(self, config: dict[str, Any]) -> None:
+    def get_config(self) -> dict[str, Any]:
+        """Python configuration saved with the framework (``.osf``).
+
+        Equipment with declared ``parameters`` returns their values; any other
+        equipment has no configuration.
+        """
+        if self.parameters:
+            return {p.name: getattr(self, "_" + p.name) for p in self.parameters}
+        return super().get_config()
+
+    def set_config(self, config: Mapping[str, Any]) -> None:
         """Restore equipment-specific Python attributes after .osf loading.
+
+        With declared ``parameters`` they are restored (missing ones take their
+        default); an empty ``config`` (archives saved before the configuration
+        was stored) leaves them unset.
 
         Parameters
         ----------
         config : dict[str, Any]
             Equipment configuration returned by :meth:`get_config`.
         """
+        if self.parameters:
+            if not isinstance(config, Mapping):
+                raise TypeError("config must be a mapping")
+            if not config:
+                return
+            self.opensim = opensim
+            self._store(
+                {p.name: config.get(p.name, p.default) for p in self.parameters}
+            )
+            self._init_derived()
+            self._built = True
+            return
         super().set_config(config)
         model_file = self._osf_model_file
         model_directory = model_file.parent
@@ -83,6 +161,212 @@ class Equipment(Model, ABC):
         self._mesh_path = model_directory / "Geometry"
         self._model_file = model_file
         self.geometry_directories = (self._mesh_path,)
+
+    # ------------------------------------------------------------------
+    # Parameters and coordinates of equipment generated from a table
+    # ------------------------------------------------------------------
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._param_by_name = {p.name: p for p in cls.parameters}
+        if "parameters" not in cls.__dict__ and "coordinates" not in cls.__dict__:
+            return
+        reserved = set()
+        for coord in cls.coordinates:
+            reserved.update((coord.value_property, coord.range_property))
+            if coord.value_property not in cls.__dict__:
+                setattr(
+                    cls,
+                    coord.value_property,
+                    property(
+                        _coordinate_getter(coord),
+                        doc=f"Current {coord.name}, in {coord.unit}.",
+                    ),
+                )
+            if coord.range_property not in cls.__dict__:
+                setattr(
+                    cls,
+                    coord.range_property,
+                    property(
+                        _range_getter(coord),
+                        doc=f"Current (minimum, maximum) of {coord.name}, in {coord.unit}.",
+                    ),
+                )
+            setter = f"set_{coord.name}"
+            if setter not in cls.__dict__:
+                setattr(cls, setter, _coordinate_setter(coord))
+        for param in cls.parameters:
+            if param.name in reserved:
+                continue  # public name taken by a coordinate
+            if param.name not in cls.__dict__:
+                setattr(cls, param.name, _stored_property(param.name, param.doc))
+            if param.setter_name not in cls.__dict__:
+                setattr(cls, param.setter_name, _parameter_setter(param))
+        if cls.parameters:
+            cls.__signature__ = inspect.Signature(
+                [
+                    inspect.Parameter(
+                        p.name,
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        default=p.default,
+                    )
+                    for p in cls.parameters
+                ]
+            )
+
+    # ------------------------------------------------------------------
+    # construction and configuration
+    # ------------------------------------------------------------------
+
+    def _init_from_parameters(
+        self, args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> None:
+        names = [p.name for p in self.parameters]
+        if len(args) > len(names):
+            raise TypeError(
+                f"{type(self).__name__} takes at most {len(names)} positional arguments"
+            )
+        values = {p.name: p.default for p in self.parameters}
+        for name, value in zip(names, args):
+            values[name] = value
+        for name, value in kwargs.items():
+            if name not in values:
+                raise TypeError(f"unexpected parameter {name!r}")
+            if name in names[: len(args)]:
+                raise TypeError(f"parameter {name!r} given twice")
+            values[name] = value
+        self.opensim = opensim
+        self._store(values)
+        self._init_derived()
+        self._validate()
+        self._build()
+
+    def _store(self, values: Mapping[str, Any]) -> None:
+        for param in self.parameters:
+            setattr(
+                self, "_" + param.name, self._convert(param, values[param.name])
+            )
+
+    @staticmethod
+    def _convert(param: Param, value: Any) -> Any:
+        try:
+            return param.convert(value)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"{param.name}: {error}") from error
+
+    # ------------------------------------------------------------------
+    # hooks
+    # ------------------------------------------------------------------
+
+    def _init_derived(self) -> None:
+        """Compute the derived attributes from the stored parameters."""
+
+    def _on_change(self, name: str, old: Mapping[str, Any]) -> None:
+        """Update derived attributes after parameter ``name`` changed."""
+
+    def _validate(self) -> None:
+        """Check that every initial coordinate value lies in its range."""
+        for coord in self.coordinates:
+            value = getattr(self, "_" + coord.value)
+            low, high = getattr(self, "_" + coord.range)
+            if not low <= value <= high:
+                raise ValueError(
+                    f"{coord.value} must lie within {coord.range} {(low, high)}"
+                )
+
+    def _check_coordinate(self, name: str, low: float, high: float) -> None:
+        """Extra check of the limits requested for coordinate ``name``."""
+
+    # ------------------------------------------------------------------
+    # parameters
+    # ------------------------------------------------------------------
+
+    def _snapshot(self) -> dict[str, Any]:
+        names = [p.name for p in self.parameters] + list(self.derived)
+        return {n: getattr(self, "_" + n) for n in names}
+
+    def _update(self, name: str, value: Any) -> None:
+        """Validate and store a new parameter value, then rebuild the model."""
+        param = self._param_by_name[name]
+        old = self._snapshot()
+        setattr(self, "_" + name, self._convert(param, value))
+        try:
+            self._on_change(name, old)
+            self._validate()
+        except ValueError:
+            for key, previous in old.items():
+                setattr(self, "_" + key, previous)
+            raise
+        if param.rebuild:
+            self._build()
+
+    # ------------------------------------------------------------------
+    # coordinates
+    # ------------------------------------------------------------------
+
+    def _coordinate(self, name: str) -> Coord:
+        for coord in self.coordinates:
+            if coord.name == name:
+                return coord
+        raise KeyError(name)
+
+    def _apply_coordinate_seed(self, name: str) -> None:
+        """Apply the stored initial value and range to a freshly built coordinate."""
+        coord = self._coordinate(name)
+        low, high = getattr(self, "_" + coord.range)
+        coordinate = self.updCoordinateSet().get(name)
+        coordinate.set_range(0, low * coord.factor)
+        coordinate.set_range(1, high * coord.factor)
+        coordinate.set_clamped(True)
+        coordinate.setDefaultValue(getattr(self, "_" + coord.value) * coord.factor)
+
+    def _coordinate_value(self, name: str) -> float:
+        factor = self._coordinate(name).factor
+        return self.getCoordinateSet().get(name).getValue(self.state) / factor
+
+    def _coordinate_range(self, name: str) -> tuple[float, float]:
+        factor = self._coordinate(name).factor
+        coordinate = self.getCoordinateSet().get(name)
+        return (coordinate.getRangeMin() / factor, coordinate.getRangeMax() / factor)
+
+    def _set_coordinate(
+        self,
+        name: str,
+        value: float,
+        range_min: float | None = None,
+        range_max: float | None = None,
+    ) -> None:
+        """Write a coordinate value (and optionally its range), public units.
+
+        Supplied limits replace the current ones; omitted limits are kept.
+        The new value must lie within the resulting range. The stored seeds
+        are updated too, so that later rebuilds keep the new value/range.
+        """
+        coord = self._coordinate(name)
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError(f"{name}: value must be finite")
+        low, high = self._coordinate_range(name)
+        low = low if range_min is None else float(range_min)
+        high = high if range_max is None else float(range_max)
+        if not low < high:
+            raise ValueError(f"{name}: range_min must be lower than range_max")
+        self._check_coordinate(name, low, high)
+        if not low <= value <= high:
+            raise ValueError(f"{name}: {value} outside the range {(low, high)}")
+        coordinate = self.updCoordinateSet().get(name)
+        coordinate.set_range(0, low * coord.factor)
+        coordinate.set_range(1, high * coord.factor)
+        coordinate.setDefaultValue(value * coord.factor)
+        coordinate.setValue(self.state, value * coord.factor)
+        self.realizePosition(self.state)
+        setattr(self, "_" + coord.value, value)
+        setattr(self, "_" + coord.range, (low, high))
+
+    def reset_state(self) -> None:
+        """Re-initialize the system at the default coordinate values."""
+        self.state = self.initSystem()
+        self.realizePosition(self.state)
 
     @property
     def model_path(self) -> Path | None:
@@ -495,3 +779,28 @@ class Equipment(Model, ABC):
         raise NotImplementedError(
             f"{type(self).__name__} does not implement user motion simulation"
         )
+
+    @staticmethod
+    def simulate_dynamics(framework: Any, **kwargs: Any) -> Any:
+        """Compute the loads of a simulated exercise gesture.
+
+        Equipment that models a repeatable exercise gesture must override
+        this static method. It takes a framework like the one returned by
+        :meth:`simulate_kinematics` (a user, the equipment and their recorded
+        trajectories) and returns the force and torque profiles along the
+        trajectory. It is a static method because everything it needs is held
+        by the framework.
+
+        Parameters
+        ----------
+        framework : Framework
+            Framework with the recorded kinematics of user and equipment.
+        **kwargs : Any
+            Equipment-specific parameters.
+
+        Raises
+        ------
+        NotImplementedError
+            If the equipment does not implement the dynamic simulation.
+        """
+        raise NotImplementedError("this equipment does not implement dynamics simulation")

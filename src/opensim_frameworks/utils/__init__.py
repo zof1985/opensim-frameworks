@@ -1,5 +1,6 @@
 from .collision import *
 from .constants import *
+from .dynamics import *
 from .filters import *
 from .geometry import *
 from .kinematics import *

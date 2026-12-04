@@ -44,6 +44,7 @@ from .landmarks import _LandmarkMixin
 from .mapping import segment_scale_factors
 from .measurement_generated import _MeasurementMixin
 from .neck_posture import _NeckPostureMixin
+from .pose import _PoseMixin
 from .posture_generated import _PostureMixin
 from .posture_table import POSTURE_COORDINATE_NAMES
 from .scapulothoracic import _ScapulothoracicMixin
@@ -119,6 +120,7 @@ class User(
     _GraspMixin,
     _ScapulothoracicMixin,
     _ScapularProtractionMixin,
+    _PoseMixin,
 ):
     """An ANSUR-based anthropometric user backed by an OpenSim model.
 
