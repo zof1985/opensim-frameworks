@@ -49,7 +49,7 @@ from .posture_generated import _PostureMixin
 from .posture_table import POSTURE_COORDINATE_NAMES
 from .scapulothoracic import _ScapulothoracicMixin
 from .scapular_protraction import _ScapularProtractionMixin
-from .scaling import _AnthropometricScalingMixin, _validate_mass_kg
+from .scaling import _AnthropometricScalingMixin, _validate_mass_kg, limb_muscle_volume_cm3
 from .girdle_meshes import attach_girdle_meshes, update_girdle_meshes
 from .shoulder import CLAVICLE_TO_BIACROMIAL_RATIO, add_shoulder_girdle
 from .segment_measurements import _SegmentMeasurementMixin
@@ -133,7 +133,10 @@ class User(
     see :attr:`mass_kg`) rather than whatever the geometric scaling alone
     produces volumetrically; unlike every other anthropometric parameter
     here, total mass can also be recalibrated after construction, via
-    :meth:`set_mass_kg`. Body posture angles are exposed through
+    :meth:`set_mass_kg`. The maximum isometric force of the muscles is scaled
+    with the volume of the limb over the optimal fibre length
+    (``F0 ~ V / L0``, ``V = 47 mass height + 1285`` cm3, see ``scaling.limb_muscle_volume_cm3``).
+    Body posture angles are exposed through
     ``set_<joint>_<motion>``/``<joint>_<motion>`` setter/getter pairs.
     Each joint is exposed as ``<joint>`` (for example ``left_elbow``), which
     returns the live OpenSim joint downcast to its concrete class, and as
@@ -189,7 +192,11 @@ class User(
         ``opensim.Body.scaleMass``) so the whole model's total mass
         (``self.getTotalMass(self.state)``) matches ``mass_kg`` exactly --
         independent of whatever the height-driven geometric scaling alone
-        would have produced volumetrically. If not provided (the default),
+        would have produced volumetrically. The maximum isometric force of
+        the muscles follows the size of the user (``F0 ~ V / L0`` with
+        ``V = 47 * mass_kg * height_m + 1285`` cm3 per limb, see
+        :func:`~opensim_frameworks.models.user.scaling.limb_muscle_volume_cm3`
+        and the README), relative to the subject of the generic model. If not provided (the default),
         the same rescaling is still applied, but targeting the ANSUR
         ``weight_kg`` resolved for this user's height/percentile (see
         :attr:`anthropometry`) -- i.e. mass is always resolved "like the
@@ -289,6 +296,12 @@ class User(
         self.state = self.initSystem()
         self.add_geometry_directory(DEFAULT_MESHES_DIR)
         factors = segment_scale_factors(self._reference, self._baseline)
+        generic_mass_kg = self.getTotalMass(self.state)  # mass of the subject of the generic model
+        generic_height_m = 1.70  # height of the subject of the generic model (Rajagopal et al. 2016)
+        generic_fibre_lengths = {
+            self.getMuscles().get(i).getName(): self.getMuscles().get(i).getOptimalFiberLength()
+            for i in range(self.getMuscles().getSize())
+        }
         self.scale_bodies(self._expand_bilateral_bodies(factors))
         # Geometric scaling alone only moves mass as a volumetric side
         # effect (OpenSim's own preserveMassDist=True, driven purely by the
@@ -300,6 +313,18 @@ class User(
         # height when given, else from percentile".
         target_mass_kg = (
             mass_kg if mass_kg is not None else self._reference.values["weight_kg"]
+        )
+        # The strength of the muscles follows the volume of the limb over the optimal fibre length (see
+        # ``_scale_muscle_strength``): the generic model has the forces of its own subject.
+        muscles = self.getMuscles()
+        self._scale_muscle_strength(
+            limb_muscle_volume_cm3(target_mass_kg, self.height_cm / 100.0)
+            / limb_muscle_volume_cm3(generic_mass_kg, generic_height_m),
+            {
+                muscles.get(i).getName(): muscles.get(i).getOptimalFiberLength()
+                / generic_fibre_lengths[muscles.get(i).getName()]
+                for i in range(muscles.getSize())
+            },
         )
         self._rescale_total_mass(target_mass_kg)
         self._mass_kg = target_mass_kg

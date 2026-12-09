@@ -1,4 +1,4 @@
-"""Anthropometric scaling: mass calibration and per-measurement rescaling.
+"""Anthropometric scaling: mass calibration, muscle strength and per-measurement rescaling.
 
 Backs the explicit setters in :mod:`.measurement_generated`
 (``set_height``, ``set_left_foot_length``, ...) and the read-only
@@ -18,6 +18,18 @@ from .data import resolve_reference
 from .mapping import segment_scale_factors
 
 __all__ = []
+
+# Maximum isometric force of the muscles: F0 = sigma * V / L0 (Rajagopal et al. 2016, IEEE TBME 63:2068,
+# doi:10.1109/TBME.2016.2586891), with V the muscle volume, proportional to the volume of the lower limb
+# V_TOTAL = 47 * mass[kg] * height[m] + 1285 cm^3 (Handsfield et al. 2014, J Biomech 47:631,
+# doi:10.1016/j.jbiomech.2013.12.002) and L0 the optimal fibre length (already scaled with the segments).
+HANDSFIELD_SLOPE_CM3 = 47.0
+HANDSFIELD_INTERCEPT_CM3 = 1285.0
+
+
+def limb_muscle_volume_cm3(mass_kg: float, height_m: float) -> float:
+    """Volume of the muscles of one lower limb (Handsfield et al. 2014)."""
+    return HANDSFIELD_SLOPE_CM3 * mass_kg * height_m + HANDSFIELD_INTERCEPT_CM3
 
 
 def _validate_mass_kg(mass_kg: float) -> None:
@@ -53,6 +65,25 @@ def _axis_scale_factors(
 
 class _AnthropometricScalingMixin:
     """Mass calibration and per-measurement anthropometric rescaling."""
+
+    def _scale_muscle_strength(
+        self, volume_ratio: float, length_ratios: dict[str, float] | None = None
+    ) -> None:
+        """Multiply the maximum isometric force of every muscle by ``volume_ratio / length_ratio``.
+
+        The muscles of the generic model are those of its own subject (the force does not follow the scaling of
+        the lengths), so a user lighter or heavier than the generic subject would otherwise be as strong as it.
+        ``F0 = sigma * V / L0`` (see ``limb_muscle_volume_cm3``): the volume of every muscle scales as the volume of
+        the limb (``volume_ratio``) and the force as the ratio between the new and the previous optimal fibre length
+        (``length_ratios`` per muscle name, new / previous, default 1: the optimal fibre length is scaled with the
+        segments by :meth:`User.scale_bodies`). The model is reinitialized by the caller
+        (:meth:`_rescale_total_mass`).
+        """
+        muscles = self.getMuscles()
+        for index in range(muscles.getSize()):
+            muscle = muscles.get(index)
+            ratio = (length_ratios or {}).get(muscle.getName(), 1.0)
+            muscle.setMaxIsometricForce(muscle.getMaxIsometricForce() * volume_ratio / ratio)
 
     def _rescale_total_mass(self, mass_kg: float) -> None:
         """Uniformly rescale every body's mass and inertia so the model's total mass matches ``mass_kg`` exactly.
@@ -371,7 +402,8 @@ class _AnthropometricScalingMixin:
         more than once, and safe to call regardless of whether the
         constructor was given an explicit ``mass_kg`` or not -- it always
         rescales from whatever the model's current total mass happens to be
-        right now to the new target.
+        right now to the new target. The maximum isometric force of the muscles is rescaled with the new
+        volume of the limb (``limb_muscle_volume_cm3``, same height).
 
         Parameters
         ----------
@@ -385,6 +417,11 @@ class _AnthropometricScalingMixin:
             If ``mass_kg`` is not finite or not strictly positive.
         """
         _validate_mass_kg(mass_kg)
+        # the maximum isometric forces follow the volume of the limb (``limb_muscle_volume_cm3``) at the same height
+        height_m = self.height_cm / 100.0
+        self._scale_muscle_strength(
+            limb_muscle_volume_cm3(mass_kg, height_m) / limb_muscle_volume_cm3(self._mass_kg, height_m)
+        )
         self._rescale_total_mass(mass_kg)
         self._mass_kg = mass_kg
 

@@ -227,7 +227,19 @@ measurement; a single ANSUR subject is not selected. Each segment is scaled
 using ANSUR measurements associated with its available axes, with the stature
 ratio used for the remaining axes. After geometric scaling, body masses and
 inertias are rescaled uniformly so the model's total mass matches `mass_kg` or
-the weight resolved from ANSUR data. The pelvis is translated vertically so
+the weight resolved from ANSUR data. The maximum isometric force of every muscle
+is then scaled with the size of the user, `F0 ~ V / L0` (Rajagopal et al. 2016,
+[doi:10.1109/TBME.2016.2586891](https://doi.org/10.1109/TBME.2016.2586891)): the
+muscle volume `V` is proportional to the volume of one lower limb,
+`47 * mass_kg * height_m + 1285` cm3 (Handsfield et al. 2014,
+[doi:10.1016/j.jbiomech.2013.12.002](https://doi.org/10.1016/j.jbiomech.2013.12.002));
+the optimal fibre length `L0` (like the tendon slack length) is already scaled with
+the segments. The reference is the subject of the generic model (75.337 kg,
+1.70 m), so a lighter or smaller user has weaker muscles and a heavier or taller
+one stronger muscles (a 56 kg, 150 cm woman about 0.78 times, a 110 kg, 205 cm man
+about 1.38 times the forces of the generic model). `set_mass_kg()` rescales the
+forces with the new volume. Sex, age and training are not modelled: they can be
+applied on top as a factor on the forces. The pelvis is translated vertically so
 the lowest vertices of both scaled foot meshes touch the ground plane (`y = 0`)
 without changing joint angles. This uses the displayed foot geometry as an
 approximation; it does not simulate soft tissue, contact forces, or footwear.
