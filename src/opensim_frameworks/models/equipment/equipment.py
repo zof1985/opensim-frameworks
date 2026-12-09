@@ -364,7 +364,12 @@ class Equipment(Model, ABC):
         setattr(self, "_" + coord.range, (low, high))
 
     def reset_state(self) -> None:
-        """Re-initialize the system at the default coordinate values."""
+        """Re-initialize the system at the default coordinate values.
+
+        The stored states (see :meth:`Model.clear_states`) are dropped: they
+        belong to the previous structure of the model.
+        """
+        self.clear_states()
         self.state = self.initSystem()
         self.realizePosition(self.state)
 

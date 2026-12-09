@@ -9,7 +9,19 @@ from typing import Any
 
 # The converters (``finite``, ``positive``, ``non_negative``, ``point``,
 # ``positive_tuple``, ``interval``, ``optional``) are imported from this module.
-__all__ = ["Param", "Coord"]
+# ``Param`` and ``Coord`` describe the parameters and coordinates of an equipment;
+# the converters validate a value and are used as ``osf.positive``, ``osf.point``...
+__all__ = [
+    "Param",
+    "Coord",
+    "finite",
+    "positive",
+    "non_negative",
+    "point",
+    "positive_tuple",
+    "interval",
+    "optional",
+]
 
 _UNIT_SUFFIXES = ("_kg_m3", "_mm", "_deg", "_kg")
 

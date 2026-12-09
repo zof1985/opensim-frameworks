@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, Self, TypeGuard, runtime_checkable
 
 import numpy as np
+import pandas as pd
 from scipy.interpolate import CubicSpline
 
 from ..bodies.shapes import MESHES_DIR
@@ -261,6 +262,11 @@ class _FrameworkState(opensim.State):
         return self._model_owner
 
 
+# Result tables stored by the framework (one row per recorded state) and saved
+# in the OSF archive next to the trajectories.
+_RESULT_TABLES = ("forces", "muscle_activations")
+
+
 class Framework(dict[str, Model]):
     """Store named OpenSim models while keeping each model independent.
 
@@ -285,6 +291,13 @@ class Framework(dict[str, Model]):
     Model names can be accessed using either dictionary syntax
     (``framework["user"]``) or attribute syntax (``framework.user``). Names
     that conflict with dictionary or framework attributes are reserved.
+
+    Besides the trajectories, the framework keeps the results of the
+    simulations run on them as ``pandas.DataFrame`` properties with one row
+    per recorded state: :attr:`forces` (systems of forces) and
+    :attr:`muscle_activations` (muscle activations and forces). They are
+    written to and read from the OSF archive with the trajectories, and are
+    discarded whenever the recorded states change.
     """
 
     _active_composite: opensim.Model | None
@@ -294,6 +307,7 @@ class Framework(dict[str, Model]):
     _states_trajectories: dict[str, opensim.StatesTrajectory]
     _composite_states_trajectory: opensim.StatesTrajectory
     _state_times: list[float]
+    _result_tables: dict[str, pd.DataFrame]
 
     def __init__(
         self,
@@ -312,6 +326,7 @@ class Framework(dict[str, Model]):
             self, "_composite_states_trajectory", opensim.StatesTrajectory()
         )
         object.__setattr__(self, "_state_times", [])
+        object.__setattr__(self, "_result_tables", {})
         self.update(models, **named_models)
 
     def to_osf(self, file: str | Path, *, overwrite: bool = True) -> Path:
@@ -396,6 +411,13 @@ class Framework(dict[str, Model]):
                     trajectory_path.relative_to(root).as_posix()
                 )
 
+            result_paths: dict[str, str] = {}
+            for table_name, table in self._result_tables.items():
+                table_path = root / "results" / f"{table_name}.csv"
+                table_path.parent.mkdir(parents=True, exist_ok=True)
+                table.to_csv(table_path, index=False)
+                result_paths[table_name] = table_path.relative_to(root).as_posix()
+
             manifest = {
                 "format": "opensim-framework",
                 "version": 2,
@@ -404,6 +426,7 @@ class Framework(dict[str, Model]):
                 "composite_model": composite_path,
                 "composite_trajectory": composite_trajectory_path,
                 "state_times": list(self.state_times),
+                "results": result_paths,
             }
             (root / "manifest.json").write_text(
                 json.dumps(manifest, indent=2, allow_nan=False),
@@ -659,6 +682,19 @@ class Framework(dict[str, Model]):
                 framework, "_composite_states_trajectory", composite_trajectory
             )
             object.__setattr__(framework, "_state_times", state_times)
+            result_paths = manifest.get("results", {})
+            if not isinstance(result_paths, dict):
+                raise ValueError("OSF results must be a JSON object")
+            for table_name, table_file in result_paths.items():
+                if table_name not in _RESULT_TABLES:
+                    continue  # written by a newer version
+                path = _osf_path(root, table_file)
+                if not path.is_file():
+                    raise ValueError(f"OSF results file is missing: {table_file!r}")
+                try:
+                    framework._set_result_table(table_name, pd.read_csv(path))
+                except ValueError as error:
+                    raise ValueError(f"OSF {table_name} table: {error}") from error
             if state_times:
                 for name, trajectory in member_trajectories.items():
                     framework[name].state = opensim.State(
@@ -878,7 +914,7 @@ class Framework(dict[str, Model]):
         dict.clear(self)
         dict.update(self, staged)
         self._couplings.clear()
-        self._invalidate_snapshot()
+        self.clear_states()
 
     @staticmethod
     def _reserved_names() -> set[str]:
@@ -922,7 +958,21 @@ class Framework(dict[str, Model]):
             raise ValueError("the same model instance cannot be stored under multiple names")
         return name, model
 
-    def _invalidate_snapshot(self) -> None:
+    def clear_states(self) -> None:
+        """Discard the recorded states and everything computed from them.
+
+        Empties the state trajectories of every member and of the composite, the
+        recorded times and the result tables (:attr:`forces`,
+        :attr:`muscle_activations`), and drops the cached composite model and
+        active state, which are rebuilt on demand. The models themselves, their
+        current states and the couplings are kept.
+
+        The framework calls it whenever its models change (adding, replacing or
+        removing a model, couplings, gravity, ...), since the recorded states
+        would no longer match them; call it after modifying a member model
+        yourself (for example when its structure is rebuilt) before recording
+        the states again.
+        """
         object.__setattr__(self, "_active_composite", None)
         object.__setattr__(self, "_active_state", None)
         object.__setattr__(self, "_active_path_map", {})
@@ -935,11 +985,12 @@ class Framework(dict[str, Model]):
             self, "_composite_states_trajectory", opensim.StatesTrajectory()
         )
         object.__setattr__(self, "_state_times", [])
+        object.__setattr__(self, "_result_tables", {})
 
     def __setitem__(self, key: str, value: Model) -> None:
         name, model = self._validate_pair(dict(self), key, value)
         dict.__setitem__(self, name, model)
-        self._invalidate_snapshot()
+        self.clear_states()
 
     def update(
         self,
@@ -983,7 +1034,7 @@ class Framework(dict[str, Model]):
 
         dict.clear(self)
         dict.update(self, staged)
-        self._invalidate_snapshot()
+        self.clear_states()
 
     def setdefault(
         self, key: str, default: Model | None = None
@@ -1073,8 +1124,11 @@ class Framework(dict[str, Model]):
         except KeyError as error:
             raise AttributeError(name) from error
 
-    def __setattr__(self, name: str, value: opensim.Model) -> None:
-        self[name] = value
+    def __setattr__(self, name: str, value: Any) -> None:
+        if isinstance(getattr(type(self), name, None), property):
+            object.__setattr__(self, name, value)  # forces, muscle_activations, ...
+        else:
+            self[name] = value
 
     def __delattr__(self, name: str) -> None:
         try:
@@ -1115,7 +1169,7 @@ class Framework(dict[str, Model]):
             raise TypeError(f"pop expected at most 2 arguments, got {len(default) + 1}")
         try:
             result = dict.pop(self, name)
-            self._invalidate_snapshot()
+            self.clear_states()
             return result
         except KeyError:
             if default:
@@ -1136,18 +1190,18 @@ class Framework(dict[str, Model]):
             If the framework is empty.
         """
         result = dict.popitem(self)
-        self._invalidate_snapshot()
+        self.clear_states()
         return result
 
     def __delitem__(self, key: str) -> None:
         name = self._validate_key(key)
         dict.__delitem__(self, name)
-        self._invalidate_snapshot()
+        self.clear_states()
 
     def clear(self) -> None:
         """Remove every model from the framework."""
         dict.clear(self)
-        self._invalidate_snapshot()
+        self.clear_states()
 
     def copy(self) -> Self:
         """Create an independent copy of the framework and its models.
@@ -1193,6 +1247,11 @@ class Framework(dict[str, Model]):
             )
         object.__setattr__(result, "_composite_states_trajectory", composite_trajectory)
         object.__setattr__(result, "_state_times", list(self._state_times))
+        object.__setattr__(
+            result,
+            "_result_tables",
+            {name: table.copy() for name, table in self._result_tables.items()},
+        )
         if self._active_composite is not None and self._active_state is not None:
             composite = opensim.Model(self._active_composite)
             composite.geometry_directories = tuple(
@@ -1226,6 +1285,11 @@ class Framework(dict[str, Model]):
             )
         object.__setattr__(result, "_composite_states_trajectory", composite_trajectory)
         object.__setattr__(result, "_state_times", list(self._state_times))
+        object.__setattr__(
+            result,
+            "_result_tables",
+            {name: table.copy() for name, table in self._result_tables.items()},
+        )
         return result
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Self:
@@ -1474,6 +1538,68 @@ class Framework(dict[str, Model]):
         sample_times = times[0] + np.arange(interval_count + 1) / sampling_frequency_hz
         return self._interpolate_motion_table(source_table, sample_times)
 
+    def _result_table(self, name: str) -> pd.DataFrame | None:
+        table = self._result_tables.get(name)
+        return None if table is None else table.copy()
+
+    def _set_result_table(self, name: str, table: pd.DataFrame | None) -> None:
+        if table is None:
+            self._result_tables.pop(name, None)
+            return
+        if not isinstance(table, pd.DataFrame):
+            raise TypeError(f"{name} must be a pandas.DataFrame or None")
+        if len(table) != len(self._state_times):
+            raise ValueError(
+                f"{name} must have one row per recorded state "
+                f"({len(self._state_times)}), got {len(table)}"
+            )
+        self._result_tables[name] = table.reset_index(drop=True).copy()
+
+    @property
+    def forces(self) -> pd.DataFrame | None:
+        """Systems of forces along the recorded states.
+
+        ``pandas.DataFrame`` with one row per recorded state (loads at the
+        handles, torques, ...), or ``None`` if not computed. The columns are
+        defined by the simulation that fills it (for instance
+        ``Hyperextension.simulate_dynamics``). A copy is returned; assign
+        a DataFrame (or ``None``) to replace it. It is saved in and loaded
+        from the OSF archive.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if the number of rows differs from the number of
+            recorded states.
+        """
+        return self._result_table("forces")
+
+    @forces.setter
+    def forces(self, table: pd.DataFrame | None) -> None:
+        self._set_result_table("forces", table)
+
+    @property
+    def muscle_activations(self) -> pd.DataFrame | None:
+        """Muscle activations (and forces) along the recorded states.
+
+        ``pandas.DataFrame`` with one row per recorded state, or ``None`` if
+        not computed (for instance filled by
+        ``Hyperextension.simulate_muscular_activations``). A copy is
+        returned; assign a DataFrame (or ``None``) to replace it. It is saved
+        in and loaded from the OSF archive.
+
+        Raises
+        ------
+        ValueError
+            On assignment, if the number of rows differs from the number of
+            recorded states.
+        """
+        return self._result_table("muscle_activations")
+
+    @muscle_activations.setter
+    def muscle_activations(self, table: pd.DataFrame | None) -> None:
+        self._set_result_table("muscle_activations", table)
+
     @property
     def state_times(self) -> tuple[float, ...]:
         """Return the shared time axis for all member trajectories.
@@ -1666,7 +1792,7 @@ class Framework(dict[str, Model]):
         vector = opensim.Vec3(values[0], values[1], values[2])
         for model in self.values():
             model.setGravity(vector)
-        self._invalidate_snapshot()
+        self.clear_states()
 
     def initSystem(self) -> opensim.State:
         """Build and initialize a composite snapshot from the current members.
@@ -2293,7 +2419,7 @@ class Framework(dict[str, Model]):
 
     def _add_coupling(self, coupling: Coupling) -> Coupling:
         self._couplings[coupling.name] = coupling
-        self._invalidate_snapshot()
+        self.clear_states()
         return coupling
 
     def _coupling_name(self, kind: str, name: str | None) -> str:
@@ -2732,7 +2858,7 @@ class Framework(dict[str, Model]):
             self._couplings.clear()
         else:
             del self._couplings[name]
-        self._invalidate_snapshot()
+        self.clear_states()
 
     def show(self, sampling_frequency_hz: float = 30.0) -> Any:
         """Open the viewer for a merged snapshot of this framework.

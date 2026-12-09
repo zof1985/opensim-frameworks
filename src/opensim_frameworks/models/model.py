@@ -103,6 +103,18 @@ class Model(opensim.Model):
             else:
                 object.__setattr__(result, name, copy.deepcopy(value, memo))
 
+    def clear_states(self) -> None:
+        """Forget the stored states of this model.
+
+        Drops the state trajectory attached to the model (the one built by
+        :meth:`from_model` from a ``trajectories`` argument) and the current
+        state: the next access to :attr:`state` initializes the system again, at
+        the default values of the model. Use it after changing the structure
+        of the model, when the stored states no longer match it.
+        """
+        object.__setattr__(self, "_osf_trajectory", None)
+        object.__setattr__(self, "_osf_state", None)
+
     def initSystem(self) -> opensim.State:
         """Initialize the native system and make its state current.
 
