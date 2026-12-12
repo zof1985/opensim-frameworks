@@ -979,6 +979,20 @@ does not impose a no-slip constraint on the cable. `get_length()` reports the
 current routed length, `get_tension()` its current force, and
 `get_pulley_contact_points()` the entry and exit points in Ground coordinates.
 
+`Pulley` and `Cable` expose property setters and matching `set_*` methods for
+their constructor settings, such as `pulley.set_radius_m(...)` and
+`cable.set_stiffness_n_m(...)`. Their `clone()` and `copy()` methods return
+detached configurations; a Cable copy reuses its endpoint frames and pulley
+tools, so those components must belong to the target model before it is added.
+Rename a copied component before adding it when its original name is already
+in use.
+
+An `Equipment` can own multiple cables. `equipment.add_cables(cable)` accepts a
+single cable or an iterable, and `equipment.cables` returns the attached cables
+as a tuple. `equipment.remove_cable(cable)` removes a cable by object or name
+and reinitializes the model. `Equipment.copy()` and `Equipment.clone()` keep
+the cable wrappers bound to the corresponding components in the copied model.
+
 ## Visualization and export
 
 ```python

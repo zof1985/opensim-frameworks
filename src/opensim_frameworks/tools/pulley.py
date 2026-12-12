@@ -59,7 +59,8 @@ class Pulley(Tool):
 
     Dimensions, location, and density use metres, kilograms, and kilograms per
     cubic metre. The pulley rotates about its local z axis when added to a
-    model.
+    model. Every constructor setting has a property setter and a matching
+    ``set_*`` method. :meth:`clone` and :meth:`copy` return detached tools.
     """
 
     def __init__(
@@ -181,6 +182,55 @@ class Pulley(Tool):
         self._ensure_unattached()
         self._orientation_rad = _vec3("orientation_rad", value)
 
+    def set_name(self, value: str) -> None:
+        """Set the pulley name."""
+        self.name = value
+
+    def set_radius_m(self, value: float) -> None:
+        """Set the pulley radius in metres."""
+        self.radius_m = value
+
+    def set_width_m(self, value: float) -> None:
+        """Set the pulley width in metres."""
+        self.width_m = value
+
+    def set_cable_in_deg(self, value: float) -> None:
+        """Set the cable entry angle in degrees."""
+        self.cable_in_deg = value
+
+    def set_cable_out_deg(self, value: float) -> None:
+        """Set the cable exit angle in degrees."""
+        self.cable_out_deg = value
+
+    def set_density_kg_m3(self, value: float) -> None:
+        """Set the pulley material density in kilograms per cubic metre."""
+        self.density_kg_m3 = value
+
+    def set_location_m(self, value: Sequence[float]) -> None:
+        """Set the pulley location in metres."""
+        self.location_m = value
+
+    def set_orientation_rad(self, value: Sequence[float]) -> None:
+        """Set the pulley orientation in radians."""
+        self.orientation_rad = value
+
+    def clone(self) -> Pulley:
+        """Return a detached pulley with the same configuration."""
+        return type(self)(
+            radius_m=self._radius_m,
+            width_m=self._width_m,
+            cable_in_deg=self._cable_in_deg,
+            cable_out_deg=self._cable_out_deg,
+            density_kg_m3=self._density_kg_m3,
+            location_m=self._location_m,
+            orientation_rad=self._orientation_rad,
+            name=self.name,
+        )
+
+    def copy(self) -> Pulley:
+        """Return a detached copy of this pulley."""
+        return self.clone()
+
     @property
     def wrap_object(self):
         """OpenSim cylinder used to route cable paths over the pulley."""
@@ -234,6 +284,33 @@ class Pulley(Tool):
         self._joint = joint
         self._model = model
         return self._body
+
+    def _clone_for_model(self, model) -> Pulley:
+        """Bind a Python tool wrapper to this pulley in a copied model."""
+        if self._model is None:
+            raise RuntimeError("pulley must be attached before it can be cloned")
+        clone = type(self).__new__(type(self))
+        Tool.__init__(clone, self.name)
+        clone._radius_m = self._radius_m
+        clone._width_m = self._width_m
+        clone._cable_in_deg = self._cable_in_deg
+        clone._cable_out_deg = self._cable_out_deg
+        clone._density_kg_m3 = self._density_kg_m3
+        clone._location_m = self._location_m
+        clone._orientation_rad = self._orientation_rad
+        clone._body = model.getBodySet().get(self._body.getName())
+        clone._wrap_object = clone._body.getWrapObjectSet().get(
+            self._wrap_object.getName()
+        )
+        clone._joint = (
+            model.getJointSet().get(self._joint.getName())
+            if self._joint is not None
+            else None
+        )
+        clone._model = model
+        clone._cable = None
+        clone._state = None
+        return clone
 
     def _set_cable_state(self, cable, state) -> None:
         self._cable = cable

@@ -50,8 +50,9 @@ class Cable:
 
     Endpoint points are expressed in the corresponding frame's coordinates.
     Lengths and point coordinates use metres, stiffness uses N/m, and the
-    cable has no mass. The cable slides over pulleys without a no-slip relation
-    to their rotation.
+    cable has no mass. Every constructor setting has a property setter and a
+    matching ``set_*`` method. :meth:`clone` and :meth:`copy` return detached
+    path configurations that reuse the same frames and pulley tools.
 
     Args:
         name: Name assigned to the OpenSim path spring.
@@ -185,7 +186,11 @@ class Cable:
         return self._resting_length_m
 
     @resting_length_m.setter
-    def resting_length_m(self, value: float) -> None:
+    def resting_length_m(self, value: float | None) -> None:
+        if value is None:
+            self._ensure_unattached()
+            self._resting_length_m = None
+            return
         self._resting_length_m = _nonnegative("resting_length_m", value)
         if self._spring is not None:
             self._spring.setRestingLength(self._resting_length_m)
@@ -234,6 +239,70 @@ class Cable:
         if self._spring is None:
             raise RuntimeError("cable has not been added to a model")
         return self._spring
+
+    def set_name(self, value: str) -> None:
+        """Set the cable name."""
+        self.name = value
+
+    def set_start_frame(self, value) -> None:
+        """Set the cable's starting frame."""
+        self.start_frame = value
+
+    def set_start_point_m(self, value: Sequence[float]) -> None:
+        """Set the cable's starting point in its frame, in metres."""
+        self.start_point_m = value
+
+    def set_end_frame(self, value) -> None:
+        """Set the cable's ending frame."""
+        self.end_frame = value
+
+    def set_end_point_m(self, value: Sequence[float]) -> None:
+        """Set the cable's ending point in its frame, in metres."""
+        self.end_point_m = value
+
+    def set_pulleys(self, value: Sequence) -> None:
+        """Set the ordered pulley tools along the cable path."""
+        self.pulleys = value
+
+    def set_stiffness_n_m(self, value: float) -> None:
+        """Set the cable stiffness in newtons per metre."""
+        self.stiffness_n_m = value
+
+    def set_resting_length_m(self, value: float | None) -> None:
+        """Set the cable's resting length, or clear it before attachment."""
+        self.resting_length_m = value
+
+    def set_diameter_m(self, value: float | None) -> None:
+        """Set the optional cable diameter in metres."""
+        self.diameter_m = value
+
+    def set_mass_kg(self, value: float | None) -> None:
+        """Set the cable mass; only zero or ``None`` is supported."""
+        self.mass_kg = value
+
+    def clone(self) -> Cable:
+        """Return a detached copy of this cable's path configuration.
+
+        The copy reuses the same endpoint frames and pulley tools, but does
+        not add a force to a model. Rename it before attaching it to a model
+        that already contains this cable.
+        """
+        return type(self)(
+            self._name,
+            self._start_frame,
+            self._start_point_m,
+            self._end_frame,
+            self._end_point_m,
+            self._pulleys,
+            stiffness_n_m=self._stiffness_n_m,
+            resting_length_m=self.resting_length_m,
+            diameter_m=self._diameter_m,
+            mass_kg=self._mass_kg,
+        )
+
+    def copy(self) -> Cable:
+        """Return a detached copy of this cable's path configuration."""
+        return self.clone()
 
     def add_to_model(self, model):
         """Add the path spring to ``model`` and set its initial resting length.
@@ -360,3 +429,61 @@ class Cable:
     def _ensure_unattached(self) -> None:
         if self._model is not None:
             raise RuntimeError("cable path cannot change after model attachment")
+
+    def _set_model_state(self, state) -> None:
+        self._initial_state = state
+        for pulley in self._pulleys:
+            pulley._set_cable_state(self, state)
+
+    def _remove_from_model(self, model) -> None:
+        if self._model is not model:
+            raise ValueError("cable is not attached to this model")
+        force_set = model.updForceSet()
+        force_index = next(
+            (
+                index
+                for index in range(force_set.getSize())
+                if force_set.get(index).getName() == self._name
+            ),
+            None,
+        )
+        if force_index is None:
+            raise RuntimeError(f"could not find cable force {self._name!r}")
+        if not force_set.remove(force_index):
+            raise RuntimeError(f"could not remove cable force {self._name!r}")
+        for pulley in self._pulleys:
+            if pulley._cable is self:
+                pulley._set_cable_state(None, None)
+        self._model = None
+        self._spring = None
+        self._initial_state = None
+
+    def _clone_for_model(self, model, state) -> Cable:
+        if self._model is None:
+            raise RuntimeError("cable must be attached before it can be cloned")
+        start_frame = model.getComponent(
+            self._start_frame.getAbsolutePathString()
+        )
+        end_frame = model.getComponent(self._end_frame.getAbsolutePathString())
+        pulleys = tuple(pulley._clone_for_model(model) for pulley in self._pulleys)
+        clone = type(self)(
+            self._name,
+            start_frame,
+            self._start_point_m,
+            end_frame,
+            self._end_point_m,
+            pulleys,
+            stiffness_n_m=self._stiffness_n_m,
+            resting_length_m=self._resting_length_m,
+            diameter_m=self._diameter_m,
+            mass_kg=self._mass_kg,
+        )
+        spring = opensim.PathSpring.safeDownCast(
+            model.getForceSet().get(self._name)
+        )
+        if spring is None:
+            raise RuntimeError(f"could not find cable force {self._name!r} in clone")
+        clone._model = model
+        clone._spring = spring
+        clone._set_model_state(state)
+        return clone

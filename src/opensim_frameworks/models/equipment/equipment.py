@@ -6,7 +6,7 @@ import copy
 import inspect
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
@@ -14,6 +14,7 @@ import numpy as np
 
 from ...utils.opensim import import_opensim
 from ..model import Model
+from ...tools.cable import Cable
 from .parameters import (
     Coord,
     Param,
@@ -37,7 +38,9 @@ class Equipment(Model, ABC):
     screen, :attr:`screen` returns its OpenSim body;
     otherwise it returns ``None``. The default initializer loads a serialized
     ``.osim`` model from the subclass's ``_model_path`` asset directory,
-    calling ``_build`` first when that file is missing.
+    calling ``_build`` first when that file is missing. Cable paths can be
+    managed with :meth:`add_cables`, :meth:`remove_cable`, and :attr:`cables`;
+    pulleys used by those cables must already be attached to the equipment.
 
     Equipment whose model is generated in memory from parameters declares
     them instead of providing its own initializer: ``parameters`` (a tuple of
@@ -161,6 +164,94 @@ class Equipment(Model, ABC):
         self._mesh_path = model_directory / "Geometry"
         self._model_file = model_file
         self.geometry_directories = (self._mesh_path,)
+
+    @property
+    def cables(self) -> tuple[Cable, ...]:
+        """Cables attached to this equipment."""
+        return tuple(getattr(self, "_cables", ()))
+
+    def add_cables(self, cables: Cable | Iterable[Cable]) -> None:
+        """Attach one or more cable paths to this equipment.
+
+        All pulleys referenced by each cable must already belong to this
+        equipment. The cable paths are added to the OpenSim model and exposed
+        through :attr:`cables`.
+
+        Parameters
+        ----------
+        cables : Cable or iterable of Cable
+            Cable paths to attach.
+
+        Raises
+        ------
+        TypeError
+            If an item is not a :class:`Cable`.
+        ValueError
+            If a cable is already attached, its pulley belongs to another
+            model, or a cable name is duplicated.
+        """
+        additions = (cables,) if isinstance(cables, Cable) else tuple(cables)
+        if any(not isinstance(cable, Cable) for cable in additions):
+            raise TypeError("cables must contain Cable instances")
+        if not additions:
+            return
+
+        existing = self.cables
+        names = {cable.name for cable in existing}
+        force_names = {
+            self.getForceSet().get(index).getName()
+            for index in range(self.getForceSet().getSize())
+        }
+        for cable in additions:
+            if cable.model is not None:
+                raise ValueError(f"cable {cable.name!r} is already attached")
+            if cable.name in names or cable.name in force_names:
+                raise ValueError(f"cable name {cable.name!r} is already in use")
+            if any(pulley.model is not self for pulley in cable.pulleys):
+                raise ValueError(
+                    f"all pulleys for cable {cable.name!r} must belong to this equipment"
+                )
+            names.add(cable.name)
+
+        for cable in additions:
+            cable.add_to_model(self)
+            self._cables = [*self.cables, cable]
+            self._refresh_cable_states()
+
+    def remove_cable(self, cable: Cable | str) -> None:
+        """Remove an attached cable by object or name.
+
+        Raises
+        ------
+        KeyError
+            If a cable name is not registered on this equipment.
+        TypeError
+            If ``cable`` is neither a :class:`Cable` nor its name.
+        ValueError
+            If a Cable object is not registered on this equipment.
+        """
+        if isinstance(cable, str):
+            try:
+                cable = next(item for item in self.cables if item.name == cable)
+            except StopIteration as error:
+                raise KeyError(f"cable {cable!r} is not attached") from error
+        elif not isinstance(cable, Cable):
+            raise TypeError("cable must be a Cable instance or its name")
+        if not any(item is cable for item in self.cables):
+            raise ValueError(f"cable {cable.name!r} is not attached to this equipment")
+
+        cable._remove_from_model(self)
+        self._cables = [item for item in self.cables if item is not cable]
+        self.clear_states()
+        self.state = self.initSystem()
+        self.realizePosition(self.state)
+        self._refresh_cable_states()
+
+    def _refresh_cable_states(self) -> None:
+        state = self.state
+        self.realizePosition(state)
+        for cable in self.cables:
+            cable._set_model_state(state)
 
     # ------------------------------------------------------------------
     # Parameters and coordinates of equipment generated from a table
@@ -623,7 +714,8 @@ class Equipment(Model, ABC):
 
         Concrete subclasses with non-copyable Python state may override this
         method. The copied OpenSim model is reinitialized so its working state
-        belongs to the clone.
+        belongs to the clone. Registered cables are rebound to the copied
+        model's frames, pulleys, and path springs.
 
         Returns
         -------
@@ -632,18 +724,37 @@ class Equipment(Model, ABC):
         """
         result = type(self).__new__(type(self))
         opensim.Model.__init__(result, self)
-        for name, value in vars(self).items():
-            if name == "opensim":
-                setattr(result, name, value)
-            elif name == "_visualizer":
-                setattr(result, name, None)
-            elif name == "state":
-                continue
-            else:
-                setattr(result, name, copy.deepcopy(value))
         result.state = result.initSystem()
+        memo = {id(self): result}
+        self._copy_python_attributes(result, memo)
         result.realizePosition(result.state)
         return result
+
+    def _copy_python_attributes(self, result: Self, memo: dict[int, Any]) -> None:
+        for name, value in vars(self).items():
+            if name in {
+                "this",
+                "state",
+                "_osf_state",
+                "_osf_trajectory",
+                "_cables",
+            }:
+                continue
+            if name == "opensim":
+                object.__setattr__(result, name, value)
+            elif name == "_visualizer":
+                object.__setattr__(result, name, None)
+            else:
+                object.__setattr__(result, name, copy.deepcopy(value, memo))
+        if self.cables:
+            object.__setattr__(
+                result,
+                "_cables",
+                [
+                    cable._clone_for_model(result, result.state)
+                    for cable in self.cables
+                ],
+            )
 
     def show_motion(self, duration: float = 5.0, fps: float = 30.0) -> None:
         """Display a repeating excursion of the equipment's movable joints.
