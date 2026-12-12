@@ -16,7 +16,9 @@ tools.
 - **STEP import**: converts STEP geometry into OpenSim bodies and VTP meshes,
   using material densities and colours when available.
 - **`Framework`**: named container for separate OpenSim models, with composite
-  snapshots, couplings, and tools for simulation or standalone model creation.
+  snapshots and couplings for simulation or standalone model creation.
+- **Physical tools**: reusable `Tool` components, including rotating `Pulley`
+  bodies and elastic `Cable` paths routed over pulleys.
 - **Visualization**: `FrameworkViewer` and `VTKVisualizer` display models. The
   interactive player supports `.mot` and `.sto` motions; export tools save SVG
   snapshots and MP4 animations.
@@ -36,6 +38,7 @@ src/opensim_frameworks/
 │       └── bike/           Parametric Bike and kinematic fitting
 ├── bodies/         Geometric primitives and OpenSim body builders
 ├── framework/      Model composition and couplings
+├── tools/          Physical tools, pulleys, and routed cables
 ├── viewer/         VTK scene, player, off-screen animation, and SVG export
 └── utils/
     ├── opensim.py    OpenSim, frame, and geometry utilities
@@ -927,6 +930,55 @@ the current time but does not check whether the system has reached
 equilibrium. Integration through `opensim.Manager` explicitly rejects models
 containing an `opensim.FreeJoint`.
 
+## Physical tools
+
+`Tool` is the base abstraction for physical components that add bodies and
+joints to an OpenSim model. `Pulley` adds a rotating disk and cylindrical cable
+wrap surface; `Cable` adds a massless elastic `opensim.PathSpring` between two
+frame-fixed points, optionally routed over an ordered sequence of pulleys.
+These objects are added directly to an `opensim.Model`, independently of
+`Framework`.
+
+```python
+import opensim
+from opensim_frameworks import Cable, Pulley
+
+model = opensim.Model()
+pulley = Pulley(
+    radius_m=0.05,
+    width_m=0.02,
+    cable_in_deg=135.0,
+    cable_out_deg=45.0,
+    name="pulley",
+)
+pulley.add_to_model(model)
+
+cable = Cable(
+    name="cable",
+    start_frame=model.getGround(),
+    start_point_m=(-0.2, 0.03, 0.0),
+    end_frame=model.getGround(),
+    end_point_m=(0.2, 0.03, 0.0),
+    pulleys=(pulley,),
+)
+cable.add_to_model(model)
+
+state = model.initSystem()
+length_m = cable.get_length(state)
+tension_n = cable.get_tension(state)
+entry_point_m, exit_point_m = cable.get_pulley_contact_points(pulley, state)
+```
+
+Add each pulley to the model before adding a cable that uses it. Cable endpoints
+are specified in their respective `PhysicalFrame` coordinates; dimensions and
+positions use metres, stiffness uses N/m, and cable contact angles use degrees.
+Pulley orientation uses radians. If `resting_length_m` is omitted, the cable
+uses the routed path length in the model's initial configuration, avoiding
+initial preload. The cable slides frictionlessly over pulleys: pulley rotation
+does not impose a no-slip constraint on the cable. `get_length()` reports the
+current routed length, `get_tension()` its current force, and
+`get_pulley_contact_points()` the entry and exit points in Ground coordinates.
+
 ## Visualization and export
 
 ```python
@@ -1036,8 +1088,8 @@ the Python test framework.
 
 The top-level `opensim_frameworks` namespace exposes `User`, `Bike`,
 `IRON_DENSITY_KG_M3`, `Framework`, `FrameworkViewer`,
-`VTKVisualizer`, `MotionData`, `MotionPlayer`, `PlayerWindow`, `DEFAULT_SIZE`,
-and `VIEW_NAMES`.
+`Tool`, `Pulley`, `Cable`, `DEFAULT_CABLE_STIFFNESS_N_M`, `VTKVisualizer`,
+`MotionData`, `MotionPlayer`, `PlayerWindow`, `DEFAULT_SIZE`, and `VIEW_NAMES`.
 
 `Equipment`, `Screen`, `read_step`, `weld_bodies`,
 `extract_step_body_and_mesh`, and `weld_step_body_mesh_tree` are available
