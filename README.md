@@ -49,7 +49,12 @@ src/opensim_frameworks/
 
 The public `opensim_frameworks` namespace exports the geometry helpers,
 including cylinder fitting, line/plane projections and distances, and
-transformation of attached mesh vertices into Ground coordinates.
+transformation of attached mesh vertices into Ground or body-local
+coordinates. `get_mesh_vertices_local()` returns points in the named body's
+local frame.
+`get_mesh_surface_in_ground()` selects mesh triangles aligned with an expected
+Ground-space normal and returns their area-weighted center, normal, and
+vertices. It can identify support planes on seats, backrests, and footrests.
 
 `Model` is the package's OpenSim model base class; `User` and `Bike` derive
 from it. Equipment that supports exercise simulation exposes
@@ -872,6 +877,14 @@ rotation_matrix = osf.rotation_to_numpy(body.getTransformInGround(state).R())
 rotation = osf.numpy_to_rotation(rotation_matrix)
 ```
 
+`get_mesh_vertices_in_ground()` and `get_mesh_vertices_local()` return scaled
+mesh vertices in Ground or in the named body's local frame. For selecting a
+support surface, `get_mesh_surface_in_ground()` and
+`get_mesh_surface_local()` return its area-weighted center, unit normal, and
+triangle vertices in the corresponding frame. Supply `expected_normal` in that
+same frame; `get_mesh_surface_local()` accepts an `opensim.Model`, including
+the `opensim_frameworks.Model` subclass.
+
 `translate_model(model, state, vector, inplace=False)` and
 `rotate_model(model, state, origin, angles, degrees=True, inplace=False)`
 apply rigid transformations in Ground. Translation vectors and rotation
@@ -1108,7 +1121,9 @@ The top-level `opensim_frameworks` namespace exposes `User`, `Bike`,
 `Equipment`, `Screen`, `read_step`, `weld_bodies`,
 `extract_step_body_and_mesh`, and `weld_step_body_mesh_tree` are available
 from `opensim_frameworks.models.equipment`. `read_vtp_vertices`,
-`body_mass_center_array`, `get_referenced_meshes`, `vec3_to_numpy`,
+`body_mass_center_array`, `get_mesh_vertices_in_ground`,
+`get_mesh_vertices_local`, `get_mesh_surface_in_ground`, `get_referenced_meshes`,
+`vec3_to_numpy`,
 `numpy_to_vec3`, `rotation_to_numpy`, `numpy_to_rotation`, `translate_model`,
 and `rotate_model` are also exposed from the top-level namespace. Translation
 no longer takes coordinate-axis mappings: it moves all Ground-attached model

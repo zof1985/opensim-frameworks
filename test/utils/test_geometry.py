@@ -31,7 +31,11 @@ def test_geometry_module_wildcard_exports():
         "__builtins__",
         "enclosing_capsule",
         "segment_pair_distance",
+        "planar_two_link_ik",
         "get_mesh_vertices_in_ground",
+        "get_mesh_vertices_local",
+        "get_mesh_surface_in_ground",
+        "get_mesh_surface_local",
         "enclosing_parallelepiped",
         "fit_parallelepiped",
         "enclosing_cylinder",
@@ -44,6 +48,11 @@ def test_geometry_module_wildcard_exports():
         "get_distance_to_mesh",
         "get_ls_line",
         "get_angles_between_lines",
+        "body_mass_center_array",
+        "body_transform_array",
+        "numpy_to_vec3",
+        "translate_model",
+        "rotate_model",
     }
     assert public_enclosing_cylinder is enclosing_cylinder
     assert fit_cylinder is enclosing_cylinder

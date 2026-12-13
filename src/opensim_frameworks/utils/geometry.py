@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .collision import mesh_polydata
 from .opensim import (
     import_opensim,
     read_vtp_vertices,
@@ -21,11 +22,17 @@ from .opensim import (
     rotate_model,
 )
 
+if TYPE_CHECKING:
+    import opensim
+
 __all__ = [
     "enclosing_capsule",
     "segment_pair_distance",
     "planar_two_link_ik",
     "get_mesh_vertices_in_ground",
+    "get_mesh_vertices_local",
+    "get_mesh_surface_in_ground",
+    "get_mesh_surface_local",
     "enclosing_parallelepiped",
     "fit_parallelepiped",
     "enclosing_cylinder",
@@ -173,6 +180,280 @@ def get_mesh_vertices_in_ground(
     if not vertex_arrays:
         raise ValueError(f"No mesh is attached to body {label}")
     return np.vstack(vertex_arrays)
+
+
+def get_mesh_vertices_local(
+    model: Any,
+    state: Any | None = None,
+    body_name: str | None = None,
+    directories: Sequence[str | Path] = (),
+    *,
+    owner_label: str = "Mesh",
+) -> np.ndarray:
+    """Return scaled mesh vertices in the named body's local coordinates.
+
+    The returned points are relative to the body's origin and axes, not to an
+    individual attached mesh frame.
+
+    Parameters
+    ----------
+    model : opensim.Model
+        Initialized model containing the body.
+    state : opensim.State
+        State at which the body and attached meshes are evaluated.
+    body_name : str
+        Name of the body whose attached mesh vertices are returned.
+    directories : sequence of str or pathlib.Path
+        Directories searched for relative mesh filenames.
+    owner_label : str, default="Mesh"
+        Label used in missing-file errors.
+
+    Returns
+    -------
+    numpy.ndarray, shape (n, 3)
+        Scaled mesh vertices in the named body's local frame, in metres.
+
+    Raises
+    ------
+    TypeError
+        If ``state`` or ``body_name`` is omitted.
+    ValueError
+        If no mesh is attached to the body.
+    FileNotFoundError
+        If an attached mesh file cannot be found.
+    """
+    if state is None or body_name is None:
+        raise TypeError("model calls require both state and body_name")
+    vertices = get_mesh_vertices_in_ground(
+        model,
+        state,
+        body_name,
+        directories,
+        owner_label=owner_label,
+    )
+    body = model.getBodySet().get(body_name)
+    transform = body.getTransformInGround(state)
+    rotation = rotation_to_numpy(transform.R())
+    translation = vec3_to_numpy(transform.p())
+    return (vertices - translation) @ rotation
+
+
+def get_mesh_surface_in_ground(
+    model: Any,
+    state: Any | None = None,
+    body_name: str | None = None,
+    directories: Sequence[str | Path] = (),
+    *,
+    expected_normal: Sequence[float],
+    minimum_normal_alignment: float = 0.99,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extract mesh triangles aligned with a support-surface normal.
+
+    The expected normal is expressed in Ground. Mesh triangles whose
+    transformed normal has a dot product with it of at least
+    ``minimum_normal_alignment`` are selected. The returned center and normal
+    are weighted by triangle area; returned vertices are expressed in Ground.
+
+    Parameters
+    ----------
+    model : opensim.Model
+        Initialized model containing the body.
+    state : opensim.State
+        Model state at which mesh transforms are evaluated.
+    body_name : str
+        Name of the body whose attached mesh surface is selected.
+    directories : sequence of str or pathlib.Path, optional
+        Directories searched for relative mesh filenames.
+    expected_normal : sequence of float
+        Nonzero normal direction in Ground coordinates.
+    minimum_normal_alignment : float, default=0.99
+        Minimum dot product between a triangle normal and ``expected_normal``.
+        Must be finite and between 0 and 1.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        Area-weighted surface center, unit surface normal, and selected
+        triangle vertices in Ground coordinates.
+
+    Raises
+    ------
+    TypeError
+        If the model call omits ``state`` or ``body_name``.
+    ValueError
+        If the normal or alignment threshold is invalid, the body has no mesh,
+        or no mesh triangles match the expected normal.
+    """
+    opensim = import_opensim()
+    if state is None or body_name is None:
+        raise TypeError("model calls require both state and body_name")
+
+    normal = np.array(expected_normal, dtype=float, copy=True)
+    if normal.shape != (3,) or not np.all(np.isfinite(normal)):
+        raise ValueError("expected_normal must contain three finite values")
+    normal_length = float(np.linalg.norm(normal))
+    if normal_length <= 0.0:
+        raise ValueError("expected_normal must be nonzero")
+    normal /= normal_length
+
+    minimum_normal_alignment = float(minimum_normal_alignment)
+    if (
+        not math.isfinite(minimum_normal_alignment)
+        or not 0.0 <= minimum_normal_alignment <= 1.0
+    ):
+        raise ValueError("minimum_normal_alignment must be between 0 and 1")
+
+    model.realizePosition(state)
+    body = model.getBodySet().get(body_name)
+    frames = [body]
+    frames.extend(
+        frame
+        for component in body.getComponentsList()
+        if (frame := opensim.PhysicalFrame.safeDownCast(component)) is not None
+    )
+
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    weighted_centers = []
+    surface_normals = []
+    areas = []
+    surface_vertices = []
+    found_mesh = False
+    for frame in frames:
+        geometry = frame.getPropertyByName("attached_geometry")
+        for index in range(geometry.size()):
+            mesh = opensim.Mesh.safeDownCast(frame.get_attached_geometry(index))
+            if mesh is None:
+                continue
+            found_mesh = True
+            polydata = mesh_polydata(mesh, directories)
+            mesh_points = polydata.GetPoints()
+            if mesh_points is None or mesh_points.GetNumberOfPoints() == 0:
+                continue
+
+            points = vtk_to_numpy(mesh_points.GetData())
+            scale = vec3_to_numpy(mesh.get_scale_factors())
+            transform = mesh.getFrame().getTransformInGround(state)
+            rotation = rotation_to_numpy(transform.R())
+            translation = vec3_to_numpy(transform.p())
+            points_ground = (points * scale) @ rotation.T + translation
+
+            for cell_index in range(polydata.GetNumberOfCells()):
+                cell = polydata.GetCell(cell_index)
+                if cell.GetNumberOfPoints() < 3:
+                    continue
+                polygon = points_ground[
+                    [
+                        cell.GetPointId(point_index)
+                        for point_index in range(cell.GetNumberOfPoints())
+                    ]
+                ]
+                for point_index in range(1, len(polygon) - 1):
+                    triangle = polygon[[0, point_index, point_index + 1]]
+                    cross = np.cross(
+                        triangle[1] - triangle[0],
+                        triangle[2] - triangle[0],
+                    )
+                    double_area = float(np.linalg.norm(cross))
+                    if double_area == 0.0:
+                        continue
+                    triangle_normal = cross / double_area
+                    if np.dot(triangle_normal, normal) < minimum_normal_alignment:
+                        continue
+                    area = double_area / 2.0
+                    weighted_centers.append(triangle.mean(axis=0))
+                    surface_normals.append(triangle_normal)
+                    areas.append(area)
+                    surface_vertices.extend(triangle)
+
+    if not found_mesh:
+        raise ValueError(f"No mesh is attached to body {body_name}")
+    if not areas:
+        raise ValueError(
+            f"No mesh surface on body {body_name!r} matches the expected normal"
+        )
+
+    center = np.average(weighted_centers, axis=0, weights=areas)
+    surface_normal = np.average(surface_normals, axis=0, weights=areas)
+    surface_normal /= np.linalg.norm(surface_normal)
+    return center, surface_normal, np.asarray(surface_vertices)
+
+
+def get_mesh_surface_local(
+    model: opensim.Model,
+    state: opensim.State | None = None,
+    body_name: str | None = None,
+    directories: Sequence[str | Path] = (),
+    *,
+    expected_normal: Sequence[float],
+    minimum_normal_alignment: float = 0.99,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extract mesh triangles aligned with a normal in the body's local frame.
+
+    The expected normal and returned center, normal, and vertices use the
+    named body's local coordinates. Surface selection is performed against the
+    corresponding Ground-space normal at ``state``; the selected geometry is
+    then transformed back into the body's frame.
+
+    Parameters
+    ----------
+    model : opensim.Model
+        OpenSim model containing the body. An ``opensim_frameworks.Model`` is
+        also accepted because it derives from ``opensim.Model``.
+    state : opensim.State
+        Model state at which body and mesh transforms are evaluated.
+    body_name : str
+        Name of the body whose attached mesh surface is selected.
+    directories : sequence of str or pathlib.Path, optional
+        Directories searched for relative mesh filenames.
+    expected_normal : sequence of float
+        Nonzero normal direction in body-local coordinates.
+    minimum_normal_alignment : float, default=0.99
+        Minimum dot product between a triangle normal and ``expected_normal``.
+        Must be finite and between 0 and 1.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        Area-weighted surface center, unit surface normal, and selected
+        triangle vertices in the named body's local frame.
+
+    Raises
+    ------
+    TypeError
+        If the model call omits ``state`` or ``body_name``.
+    ValueError
+        If the normal or alignment threshold is invalid, the body has no mesh,
+        or no mesh triangles match the expected normal.
+    """
+    if state is None or body_name is None:
+        raise TypeError("model calls require both state and body_name")
+
+    normal_local = _as_finite_vector(expected_normal, 3, "expected_normal")
+    normal_length = float(np.linalg.norm(normal_local))
+    if normal_length <= 0.0:
+        raise ValueError("expected_normal must be nonzero")
+    normal_local /= normal_length
+
+    model.realizePosition(state)
+    body = model.getBodySet().get(body_name)
+    transform = body.getTransformInGround(state)
+    rotation = rotation_to_numpy(transform.R())
+    translation = vec3_to_numpy(transform.p())
+    center_ground, normal_ground, vertices_ground = get_mesh_surface_in_ground(
+        model,
+        state,
+        body_name,
+        directories,
+        expected_normal=rotation @ normal_local,
+        minimum_normal_alignment=minimum_normal_alignment,
+    )
+
+    return (
+        (center_ground - translation) @ rotation,
+        normal_ground @ rotation,
+        (vertices_ground - translation) @ rotation,
+    )
 
 
 def enclosing_parallelepiped(
