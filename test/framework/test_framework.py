@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import tempfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -319,6 +320,35 @@ def test_merge_to_model_carries_member_meshes(tmp_path):
     assert MESHES_DIR in merged.geometry_directories
     assert tmp_path in composite.geometry_directories
     assert MESHES_DIR in composite.geometry_directories
+
+
+def test_to_osf_packages_builtin_shape_meshes(tmp_path):
+    model = make_single_body_model()
+    model.getBodySet().get("body").attachGeometry(opensim.Mesh("unit_cylinder.vtp"))
+    framework = Framework({"first": model})
+
+    destination = framework.to_osf(tmp_path / "builtin-mesh.osf")
+
+    with zipfile.ZipFile(destination) as archive:
+        assert "models/first/Geometry/unit_cylinder.vtp" in archive.namelist()
+
+
+def test_record_state_copies_locked_coordinate_values_without_unlocking_them():
+    model = make_pin_model()
+    coordinate = model.getCoordinateSet().get(0)
+    coordinate.setValue(model.state, 0.25, False)
+    coordinate.set_locked(True)
+    coordinate.setLocked(model.state, True)
+    framework = Framework({"arm": model})
+
+    state = framework.record_state(0)
+
+    composite_coordinate = framework.composite.getCoordinateSet().get(
+        coordinate.getName()
+    )
+    assert composite_coordinate.getValue(state) == pytest.approx(0.25)
+    assert composite_coordinate.get_locked()
+    assert composite_coordinate.getLocked(state)
 
 
 def test_composite_is_a_fresh_snapshot_with_coordinate_path_mappings():

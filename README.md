@@ -17,6 +17,8 @@ tools.
   using material densities and colours when available.
 - **`Framework`**: named container for separate OpenSim models, with composite
   snapshots and couplings for simulation or standalone model creation.
+- **SymPy models**: a separate OpenSim-binding-independent namespace for model
+  components, state histories, ensemble composition, and XML interchange.
 - **Physical tools**: reusable `Tool` components, including rotating `Pulley`
   bodies and elastic `Cable` paths routed over pulleys.
 - **Visualization**: `FrameworkViewer` and `VTKVisualizer` display models. The
@@ -45,6 +47,7 @@ src/opensim_frameworks/
     ├── geometry.py   Point clouds, mesh transforms, and line/surface geometry
     ├── step.py       STEP parsing, tessellation, and tree utilities
     └── constants.py Shared package constants
+
 ```
 
 The public `opensim_frameworks` namespace exports the geometry helpers,
@@ -73,10 +76,9 @@ windows are not copied; subclasses holding other non-copyable resources must
 override `copy()`. Copying `Bike` and frameworks containing it is not supported
 by this implementation.
 
-`User.markers`, `User.joints`, and `User.bodies` return dictionaries keyed by
-each OpenSim object's name. The dictionaries are snapshots, but their values
-are the live objects held by the model: changing a marker, joint, or body
-through one of these dictionaries changes the corresponding object on `User`.
+The standalone SymPy-based package has been moved to
+[SimBioPy](../simbiopy/README.md). Its source, dependencies, and tests are
+maintained separately from this legacy OpenSim-backed repository.
 
 ### Chest-press fitting and simulation
 

@@ -468,6 +468,7 @@ class Framework(dict[str, Model]):
         search_directories = (
             *getattr(model, "geometry_directories", ()),
             *geometry_directories,
+            MESHES_DIR,
         )
         for mesh, filename in get_referenced_meshes(clone):
             source = resolve_geometry_file(
@@ -1704,6 +1705,29 @@ class Framework(dict[str, Model]):
 
         state = self._active_state
         state.setTime(time)
+        coordinates = composite.getCoordinateSet()
+        lock_states = [
+            (
+                coordinates.get(index),
+                coordinates.get(index).get_locked(),
+                coordinates.get(index).getLocked(state),
+            )
+            for index in range(coordinates.getSize())
+        ]
+        for coordinate, _, _ in lock_states:
+            coordinate.set_locked(False)
+            coordinate.setLocked(state, False)
+        try:
+            self._copy_member_state_variables_to_composite(composite, state)
+        finally:
+            for coordinate, default_locked, state_locked in lock_states:
+                coordinate.set_locked(default_locked)
+                coordinate.setLocked(state, state_locked)
+        composite.realizePosition(state)
+
+    def _copy_member_state_variables_to_composite(
+        self, composite: opensim.Model, state: opensim.State
+    ) -> None:
         composite_names = composite.getStateVariableNames()
         composite_name_set = {
             composite_names.get(index) for index in range(composite_names.getSize())
@@ -1738,7 +1762,6 @@ class Framework(dict[str, Model]):
                     composite.setStateVariableValue(
                         state, target_name, values.get(index)
                     )
-        composite.realizePosition(state)
 
     @property
     def gravity(self) -> tuple[float, float, float]:

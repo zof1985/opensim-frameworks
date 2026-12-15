@@ -11,18 +11,27 @@ dependencies = [
     "numpy>=1.24",
     "pandas>=2.0",
     "scipy>=1.10",
-    "vtk>=9.2",
-    "sv-ttk>=2.6",
-    "Pillow>=9",
-    "imageio>=2.30",
-    "imageio-ffmpeg>=0.4",
-    "pyinstaller>=6",
-    "opensim",
+    "sympy>=1.12",
     "pytest>=8",
 ]
 
 [project.optional-dependencies]
+opensim = ["opensim"]
 step = ["pythonocc-core"]
+viewer = [
+    "vtk>=9.2",
+    "Pillow>=9",
+    "imageio>=2.30",
+    "imageio-ffmpeg>=0.4",
+]
+gui = ["sv-ttk>=2.6"]
+standalone = [
+    "pyinstaller>=6",
+    "vtk>=9.2",
+    "Pillow>=9",
+    "imageio>=2.30",
+    "imageio-ffmpeg>=0.4",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -33,7 +42,6 @@ opensim_frameworks = [
     "models/user/assets/meshes/*",
     "bodies/assets/meshes/*",
 ]
-
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["test"]
